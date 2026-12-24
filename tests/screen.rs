@@ -1,0 +1,171 @@
+//! Runs the real program inside a pseudo terminal.
+
+mod support;
+
+use std::fs::File;
+use std::io::{Read, Write};
+use std::os::fd::AsFd;
+use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+
+use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+use nix::pty::{Winsize, openpty};
+use nix::sys::signal::Signal;
+use support::{Project, assert_all_gone, send, wait_for_exit, wait_until};
+
+const CONFIG: &str = r#"
+[services.db]
+command = "echo $$ >> db-ids; echo db-is-up; sleep 600 & wait"
+
+[services.web]
+command = "echo $$ >> web-ids; echo web-is-up; sleep 600 & wait"
+depends_on = ["db"]
+"#;
+const CONTROL_C: &[u8] = b"\x03";
+
+/// A program started by another test between `openpty` and `fcntl` would inherit
+/// the terminal and keep its window open.
+static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
+struct Screen {
+    child: Child,
+    terminal: File,
+    output: Arc<Mutex<Vec<u8>>>,
+    closing: Arc<AtomicBool>,
+    reader: JoinHandle<()>,
+}
+
+impl Screen {
+    fn open(project: &Project) -> Self {
+        let _guard = SPAWN_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let size = Winsize { ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0 };
+        let pty = openpty(&size, None).unwrap();
+        fcntl(&pty.master, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).unwrap();
+        let child = Command::new(env!("CARGO_BIN_EXE_dev-services"))
+            .current_dir(project.path())
+            .stdin(pty.slave.try_clone().unwrap())
+            .stdout(pty.slave.try_clone().unwrap())
+            .stderr(pty.slave)
+            .spawn()
+            .unwrap();
+        let terminal = File::from(pty.master);
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let closing = Arc::new(AtomicBool::new(false));
+        let reader = collect_output(terminal.try_clone().unwrap(), Arc::clone(&output), Arc::clone(&closing));
+        Self { child, terminal, output, closing, reader }
+    }
+
+    /// Closes every handle of the terminal side, as closing the window does.
+    fn close_window(self) -> Child {
+        self.closing.store(true, Ordering::Relaxed);
+        self.reader.join().unwrap();
+        self.child
+    }
+
+    fn press(&mut self, keys: &[u8]) {
+        self.terminal.write_all(keys).unwrap();
+    }
+
+    fn wait_for_text(&self, text: &str) {
+        wait_until(text, || String::from_utf8_lossy(&self.output.lock().unwrap()).contains(text));
+    }
+}
+
+fn collect_output(
+    mut terminal: File,
+    output: Arc<Mutex<Vec<u8>>>,
+    closing: Arc<AtomicBool>,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let mut buffer = [0; 4096];
+        while !closing.load(Ordering::Relaxed) {
+            if !has_input(&terminal) {
+                continue;
+            }
+            match terminal.read(&mut buffer) {
+                Ok(count @ 1..) => output.lock().unwrap().extend_from_slice(&buffer[..count]),
+                _ => return,
+            }
+        }
+    })
+}
+
+/// Waits only briefly, so that the reader notices when the window should close.
+fn has_input(terminal: &File) -> bool {
+    let mut descriptors = [PollFd::new(terminal.as_fd(), PollFlags::POLLIN)];
+    poll(&mut descriptors, PollTimeout::from(50_u8)).unwrap() > 0
+}
+
+#[test]
+fn restarts_the_selected_service_and_quits_cleanly() {
+    let project = Project::new(CONFIG);
+    let mut screen = Screen::open(&project);
+    screen.wait_for_text("db-is-up");
+    let first_web = project.wait_for_ids("web-ids", 1);
+
+    screen.press(b"j");
+    screen.wait_for_text("web-is-up");
+    screen.press(b"r");
+    let web_ids = project.wait_for_ids("web-ids", 2);
+    assert_all_gone(&first_web);
+
+    screen.press(b"q");
+    assert!(wait_for_exit(&mut screen.child).success());
+    let db_ids = project.wait_for_ids("db-ids", 1);
+    assert_eq!(db_ids.len(), 1, "db must not restart");
+    assert_all_gone(&web_ids);
+    assert_all_gone(&db_ids);
+}
+
+fn assert_stops_everything(stop: impl FnOnce(&mut Screen)) {
+    let project = Project::new(CONFIG);
+    let mut screen = Screen::open(&project);
+    screen.wait_for_text("db-is-up");
+    let mut ids = project.wait_for_ids("db-ids", 1);
+    ids.extend(project.wait_for_ids("web-ids", 1));
+    stop(&mut screen);
+    assert!(wait_for_exit(&mut screen.child).success());
+    assert_all_gone(&ids);
+}
+
+#[test]
+fn control_c_stops_everything() {
+    assert_stops_everything(|screen| screen.press(CONTROL_C));
+}
+
+#[test]
+fn terminate_signal_stops_everything() {
+    assert_stops_everything(|screen| send(&screen.child, Signal::SIGTERM));
+}
+
+#[test]
+fn hangup_signal_stops_everything() {
+    assert_stops_everything(|screen| send(&screen.child, Signal::SIGHUP));
+}
+
+#[test]
+fn closing_the_window_stops_everything() {
+    let project = Project::new(
+        "[services.ticker]\ncommand = \"echo $$ >> ids; while :; do echo tick $((i+=1)); sleep 0.1; done\"\n",
+    );
+    let screen = Screen::open(&project);
+    screen.wait_for_text("tick");
+    let ids = project.wait_for_ids("ids", 1);
+    let mut child = screen.close_window();
+    assert_eq!(wait_for_exit(&mut child).code(), Some(1));
+    assert_all_gone(&ids);
+}
+
+#[test]
+fn a_failed_service_keeps_the_screen_open() {
+    let project = Project::new("services.broken = { command = \"echo $$ >> ids; exit 9\" }");
+    let mut screen = Screen::open(&project);
+    screen.wait_for_text("failed");
+    screen.press(b"r");
+    project.wait_for_ids("ids", 2);
+    screen.press(b"q");
+    assert_eq!(wait_for_exit(&mut screen.child).code(), Some(1));
+}

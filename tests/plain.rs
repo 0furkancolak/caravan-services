@@ -1,0 +1,155 @@
+//! Runs the real program without a terminal.
+
+mod support;
+
+use std::net::{Ipv4Addr, TcpListener};
+use std::process::{Child, Command, Output, Stdio};
+
+use nix::sys::signal::Signal;
+use support::{Project, assert_all_gone, send, wait_for_exit};
+
+/// A main process, a child and a grandchild; all three record their ids.
+const FAMILY: &str = "echo $$ >> ids; sh -c 'echo $$ >> ids; sleep 600 & echo $! >> ids; wait' & wait";
+const FAMILY_SIZE: usize = 3;
+
+fn program(project: &Project) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dev-services"));
+    command.current_dir(project.path()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+}
+
+fn start(project: &Project) -> Child {
+    program(project).spawn().unwrap()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+fn position(text: &str, part: &str) -> usize {
+    text.find(part).unwrap_or_else(|| panic!("{part:?} is missing in:\n{text}"))
+}
+
+#[test]
+fn runs_services_in_order_with_their_settings() {
+    let project = Project::new(
+        r#"
+        [services.api]
+        command = 'echo "api in $(basename "$PWD") mode $MODE"'
+        directory = "backend"
+        environment = { MODE = "dev" }
+        depends_on = ["zdb"]
+
+        [services.zdb]
+        command = "echo db"
+        "#,
+    );
+    std::fs::create_dir(project.path().join("backend")).unwrap();
+    let output = program(&project).output().unwrap();
+    let text = stdout(&output);
+    assert!(output.status.success(), "{text}");
+    assert!(position(&text, "zdb | -- started") < position(&text, "api | -- started"));
+    position(&text, "api | api in backend mode dev\n");
+    position(&text, "zdb | db\n");
+}
+
+fn assert_leaves_no_process_behind(signal: Signal) {
+    let project = Project::new(&format!("[services.family]\ncommand = \"{FAMILY}\"\n"));
+    let mut child = start(&project);
+    let ids = project.wait_for_ids("ids", FAMILY_SIZE);
+    send(&child, signal);
+    assert!(wait_for_exit(&mut child).success());
+    assert_all_gone(&ids);
+}
+
+#[test]
+fn control_c_leaves_no_process_behind() {
+    assert_leaves_no_process_behind(Signal::SIGINT);
+}
+
+#[test]
+fn terminate_leaves_no_process_behind() {
+    assert_leaves_no_process_behind(Signal::SIGTERM);
+}
+
+#[test]
+fn hangup_leaves_no_process_behind() {
+    assert_leaves_no_process_behind(Signal::SIGHUP);
+}
+
+#[test]
+fn a_failing_service_stops_the_others() {
+    let project = Project::new(&format!(
+        r#"
+        [services.family]
+        command = "{FAMILY}"
+
+        [services.broken]
+        command = "while [ $(wc -l < ids) -lt {FAMILY_SIZE} ]; do sleep 0.1; done; echo oops >&2; exit 7"
+        depends_on = ["family"]
+        "#
+    ));
+    std::fs::write(project.path().join("ids"), "").unwrap();
+    let output = program(&project).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    position(&stdout(&output), "broken | oops");
+    position(&stderr(&output), "broken: exit status: 7");
+    assert_all_gone(&project.wait_for_ids("ids", FAMILY_SIZE));
+}
+
+#[test]
+fn a_closed_output_stops_the_services() {
+    let project = Project::new(&format!(
+        "[services.family]\ncommand = \"{FAMILY}\"\n[services.chatty]\ncommand = \"while :; do echo x; sleep 0.1; done\"\n"
+    ));
+    let mut child = start(&project);
+    let ids = project.wait_for_ids("ids", FAMILY_SIZE);
+    drop(child.stdout.take());
+    assert_eq!(wait_for_exit(&mut child).code(), Some(1));
+    assert_all_gone(&ids);
+}
+
+#[test]
+fn a_service_that_ends_before_its_port_opens_blocks_its_dependents() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let project = Project::new(&format!(
+        r#"
+        services.db = {{ command = "exit 0", ready_port = {port} }}
+        services.api = {{ command = "echo never", depends_on = ["db"] }}
+        "#
+    ));
+    let output = program(&project).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    position(&stderr(&output), "ended before port");
+    assert!(!stdout(&output).contains("never"));
+}
+
+#[test]
+fn a_cycle_is_shown_and_nothing_starts() {
+    let project = Project::new(
+        r#"
+        services.a = { command = "touch started", depends_on = ["b"] }
+        services.b = { command = "touch started", depends_on = ["a"] }
+        "#,
+    );
+    let output = program(&project).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    position(&stderr(&output), "dependency cycle: a -> b -> a");
+    assert!(!project.path().join("started").exists());
+}
+
+#[test]
+fn a_missing_config_and_a_wrong_option_are_errors() {
+    let project = Project::new("");
+    let missing = program(&project).arg("missing.toml").output().unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    position(&stderr(&missing), "missing.toml");
+    let wrong_option = program(&project).arg("--wrong").output().unwrap();
+    assert_eq!(wrong_option.status.code(), Some(2));
+}
