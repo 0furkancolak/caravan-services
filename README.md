@@ -55,7 +55,7 @@ cargo install --path . --locked --features gui
 caravan-services --gui
 ```
 
-Linux'ta derlemek için `libxkbcommon-x11-dev` ve `libwayland-dev`, çalıştırmak için bir Vulkan sürücüsü (örneğin `mesa-vulkan-drivers`) gerekir. Açık veya koyu tema sistemden alınır.
+Linux'ta derlemek için `libxkbcommon-x11-dev`, `libwayland-dev` ve `libfontconfig-dev`, çalıştırmak için bir Vulkan sürücüsü (örneğin `mesa-vulkan-drivers`) gerekir. Açık veya koyu tema sistemden alınır.
 
 | Tuş (macOS'ta `Ctrl` yerine `Cmd`) | İşlev |
 | --- | --- |
