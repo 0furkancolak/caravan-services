@@ -39,7 +39,7 @@ fn reads_every_field() {
 
     let db = &specs[0];
     assert_eq!(db.directory, base.path());
-    assert_eq!(db.stop_timeout, Duration::from_secs(DEFAULT_STOP_TIMEOUT_SECS));
+    assert_eq!(db.stop_timeout, DEFAULT_STOP_TIMEOUT);
 }
 
 #[test]
@@ -54,23 +54,24 @@ fn shows_the_cycle() {
 #[test]
 fn rejects_unknown_dependency_and_field() {
     assert!(
-        error_of(r#"services.a = { command = "x", depends_on = ["b"] }"#).contains("unknown service \"b\"")
+        error_of(r#"services.a = { command = "x", depends_on = ["b"] }"#)
+            .contains("line 1: depends_on names a service")
     );
-    assert!(error_of(r#"services.a = { command = "x", comand = "y" }"#).contains("comand"));
+    assert!(error_of(r#"services.a = { command = "x", comand = "y" }"#).contains("line 1: unknown field"));
 }
 
 #[test]
 fn rejects_invalid_values() {
     let cases = [
-        ("", "services"),
+        ("", "no services"),
         ("[services]", "no services"),
         (r#"services.a = { command = " " }"#, "command is empty"),
         (r#"services.a = { command = "x", directory = "no-such-directory" }"#, "does not exist"),
-        (r#"services.a = { command = "x", ready_port = 0 }"#, "ready_port cannot be 0"),
-        (r#"services.a = { command = "x", ready_port = 70000 }"#, "70000"),
+        (r#"services.a = { command = "x", ready_port = 0 }"#, "ready_port must be a number"),
+        (r#"services.a = { command = "x", ready_port = 70000 }"#, "between 1 and 65535"),
         (r#"services.a = { command = "x", stop_timeout_secs = 0 }"#, "between 1 and 3600"),
         (r#"services.a = { command = "x", environment = { "A=B" = "x" } }"#, "not valid"),
-        (r#"services."a b" = { command = "x" }"#, "the name must be"),
+        (r#"services."a b" = { command = "x" }"#, "a service name must be"),
     ];
     for (text, expected) in cases {
         let error = error_of(text);
@@ -79,15 +80,34 @@ fn rejects_invalid_values() {
 }
 
 #[test]
-fn errors_name_the_line_but_hide_environment_values() {
-    let broken_syntax = "[services.a]\ncommand = \"x\"\nenvironment = { TOKEN = \"s3cret }\n";
-    let error = error_of(broken_syntax);
-    assert!(error.contains("line 3"), "{error}");
-    assert!(!error.contains("s3cret"), "{error}");
+fn errors_name_the_line_but_never_quote_the_file() {
+    let cases = [
+        ("environment = { TOKEN = \"s3cret }", ""),
+        ("environment = { TOKEN = 987654 }", "environment"),
+        ("environment = { \"TOKEN=s3cret\" = \"\" }", "environment"),
+        ("environment = \"TOKEN=s3cret\"", "environment"),
+        ("TOKEN_s3cret = \"x\"", "unknown field"),
+        ("ready_port = \"s3cret\"", "ready_port"),
+        ("ready_port = 987654", "ready_port"),
+        ("depends_on = \"s3cret\"", "depends_on"),
+        ("depends_on = [\"s3cret\"]", "depends_on"),
+        ("directory = \"s3cret\"", "directory"),
+        ("stop_timeout_secs = 987654", "stop_timeout_secs"),
+    ];
+    for (line, expected) in cases {
+        let error = error_of(&format!("[services.a]\ncommand = \"x\"\n{line}\n"));
+        assert!(error.contains("line 3: ") && error.contains(expected), "{line:?} gave {error:?}");
+        assert!(!error.contains("s3cret") && !error.contains("987654"), "{line:?} gave {error:?}");
+    }
+}
 
-    let error = error_of("services.a = { command = \"x\", environment = { PIN = 987654 } }");
-    assert!(error.contains("PIN"), "{error}");
-    assert!(!error.contains("987654"), "{error}");
+#[test]
+fn rejects_a_port_shared_by_two_services() {
+    let text = r#"
+        services.a = { command = "x", ready_port = 5432 }
+        services.b = { command = "x", ready_port = 5432 }
+    "#;
+    assert_eq!(error_of(text), "services \"a\" and \"b\" have the same ready_port 5432");
 }
 
 #[test]

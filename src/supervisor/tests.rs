@@ -167,3 +167,36 @@ fn a_second_stop_request_kills_at_once() {
     tick_until(&mut supervisor, Supervisor::is_idle);
     assert_eq!(state(&supervisor, 0), &ServiceState::Stopped);
 }
+
+#[test]
+fn a_restart_during_a_failure_stop_starts_the_service_again() {
+    let (listener, port) = listener_on_free_port();
+    drop(listener);
+    let mut db = spec("db", "trap '' TERM; while :; do sleep 0.1; done", &[]);
+    db.ready_port = Some(port);
+    let mut supervisor = Supervisor::new(vec![db]);
+    tick_until(&mut supervisor, |supervisor| {
+        matches!(state(supervisor, 0), ServiceState::Stopping(AfterStop::Fail(_)))
+    });
+    supervisor.restart(0, Instant::now());
+    tick_until(&mut supervisor, |supervisor| matches!(state(supervisor, 0), ServiceState::Starting { .. }));
+    supervisor.kill_all(Instant::now());
+    supervisor.shut_down_and_wait();
+}
+
+#[test]
+fn a_service_whose_main_process_ended_never_becomes_ready() {
+    let (listener, port) = listener_on_free_port();
+    drop(listener);
+    // The child ignores the stop request, so the group outlives the main process for a while.
+    let mut db = spec("db", "(trap '' TERM; echo up; while :; do sleep 0.1; done) & sleep 0.5; exit 0", &[]);
+    db.ready_port = Some(port);
+    db.ready_timeout = TEST_TIMEOUT;
+    let mut supervisor = Supervisor::new(vec![db, spec("api", "sleep 600", &["db"])]);
+    tick_until(&mut supervisor, |supervisor| supervisor.services[0].is_ending());
+
+    let _listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+    tick_until(&mut supervisor, Supervisor::has_failed_service);
+    assert!(supervisor.failures()[0].contains("ended before port"));
+    assert_eq!(state(&supervisor, 1), &ServiceState::Waiting);
+}

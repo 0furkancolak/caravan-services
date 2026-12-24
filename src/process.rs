@@ -1,8 +1,11 @@
 //! One service process and everything it starts, handled as a process group.
 
 use std::io::{self, Read};
+use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -20,8 +23,6 @@ mod tests;
 /// How long a killed group may take to disappear before it is reported as a survivor.
 /// Orphans count until init collects them, which can take seconds inside a container.
 const KILL_TIMEOUT: Duration = Duration::from_secs(5);
-/// A process that left the group can hold the output open, so the wait for the last lines is limited.
-const OUTPUT_TIMEOUT: Duration = Duration::from_millis(500);
 const DROP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 pub struct ServiceProcess {
@@ -31,7 +32,8 @@ pub struct ServiceProcess {
     exit_status: Option<ExitStatus>,
     stop: StopPhase,
     /// Set once the group is empty. Its id may then be reused, so it must not be signalled again.
-    group_gone_at: Option<Instant>,
+    /// The readers share it to know when no more output is coming.
+    group_gone: Arc<AtomicBool>,
     output_readers: Vec<JoinHandle<()>>,
 }
 
@@ -69,7 +71,7 @@ impl ServiceProcess {
             stop_timeout: spec.stop_timeout,
             exit_status: None,
             stop: StopPhase::NotRequested,
-            group_gone_at: None,
+            group_gone: Arc::new(AtomicBool::new(false)),
             output_readers: Vec::new(),
         };
         process.read_output(service, output)?;
@@ -78,6 +80,11 @@ impl ServiceProcess {
 
     pub fn id(&self) -> u32 {
         self.child.id()
+    }
+
+    /// The main process has ended, but its children or its last output may remain.
+    pub fn has_exited(&self) -> bool {
+        self.exit_status.is_some()
     }
 
     /// Asks the whole group to end; `advance` kills it when the stop timeout is over.
@@ -97,9 +104,10 @@ impl ServiceProcess {
 
     /// Moves the process towards its end without blocking. Call it repeatedly.
     pub fn advance(&mut self, now: Instant) -> Progress {
-        self.observe_exit(now);
-        if let (Some(status), Some(gone_at)) = (self.exit_status, self.group_gone_at) {
-            return self.finish_output(status, gone_at, now);
+        self.observe_exit();
+        if let Some(status) = self.exit_status.filter(|_| self.group_is_gone()) {
+            let all_read = self.output_readers.iter().all(JoinHandle::is_finished);
+            return if all_read { Progress::Finished(status) } else { Progress::Alive };
         }
         match self.stop {
             StopPhase::NotRequested if self.exit_status.is_some() => self.request_stop(now),
@@ -112,21 +120,36 @@ impl ServiceProcess {
 
     fn read_output(&mut self, service: usize, output: &SyncSender<OutputLine>) -> io::Result<()> {
         if let Some(stdout) = self.child.stdout.take() {
-            self.output_readers.push(spawn_reader(stdout, service, output.clone())?);
+            let reader = self.spawn_reader(stdout, service, output)?;
+            self.output_readers.push(reader);
         }
         if let Some(stderr) = self.child.stderr.take() {
-            self.output_readers.push(spawn_reader(stderr, service, output.clone())?);
+            let reader = self.spawn_reader(stderr, service, output)?;
+            self.output_readers.push(reader);
         }
         Ok(())
     }
 
-    fn observe_exit(&mut self, now: Instant) {
+    fn spawn_reader(
+        &self,
+        stream: impl Read + AsFd + Send + 'static,
+        service: usize,
+        output: &SyncSender<OutputLine>,
+    ) -> io::Result<JoinHandle<()>> {
+        let output = output.clone();
+        let writers_gone = Arc::clone(&self.group_gone);
+        thread::Builder::new().name("service-output".to_string()).spawn(move || {
+            forward_lines(stream, service, &output, &writers_gone);
+        })
+    }
+
+    fn observe_exit(&mut self) {
         if self.exit_status.is_none() {
             // An error leaves the status unknown; the stop timeouts still end the wait.
             self.exit_status = self.child.try_wait().ok().flatten();
         }
-        if self.exit_status.is_some() && self.group_gone_at.is_none() && self.group_is_empty() {
-            self.group_gone_at = Some(now);
+        if self.exit_status.is_some() && !self.group_is_gone() && self.group_is_empty() {
+            self.group_gone.store(true, Ordering::Release);
         }
     }
 
@@ -134,13 +157,12 @@ impl ServiceProcess {
         killpg(self.group, None) == Err(Errno::ESRCH)
     }
 
-    fn finish_output(&self, status: ExitStatus, gone_at: Instant, now: Instant) -> Progress {
-        let all_read = self.output_readers.iter().all(JoinHandle::is_finished);
-        if all_read || now >= gone_at + OUTPUT_TIMEOUT { Progress::Finished(status) } else { Progress::Alive }
+    fn group_is_gone(&self) -> bool {
+        self.group_gone.load(Ordering::Acquire)
     }
 
     fn signal_group(&self, signal: Signal) {
-        if self.group_gone_at.is_none() {
+        if !self.group_is_gone() {
             // Failure means the group is already gone or not ours; `advance` finds out which.
             let _ = killpg(self.group, signal);
         }
@@ -151,21 +173,11 @@ impl ServiceProcess {
 impl Drop for ServiceProcess {
     fn drop(&mut self) {
         let give_up_at = Instant::now() + KILL_TIMEOUT;
-        self.observe_exit(Instant::now());
+        self.observe_exit();
         self.signal_group(Signal::SIGKILL);
-        while self.group_gone_at.is_none() && Instant::now() < give_up_at {
+        while !self.group_is_gone() && Instant::now() < give_up_at {
             thread::sleep(DROP_POLL_INTERVAL);
-            self.observe_exit(Instant::now());
+            self.observe_exit();
         }
     }
-}
-
-fn spawn_reader(
-    stream: impl Read + Send + 'static,
-    service: usize,
-    output: SyncSender<OutputLine>,
-) -> io::Result<JoinHandle<()>> {
-    thread::Builder::new().name("service-output".to_string()).spawn(move || {
-        forward_lines(stream, service, &output);
-    })
 }

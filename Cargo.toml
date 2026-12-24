@@ -6,12 +6,11 @@ publish = false
 description = "Runs the services of a project together in one terminal"
 
 [dependencies]
-nix = { version = "0.32.0", features = ["signal"] }
+nix = { version = "0.32.0", features = ["poll", "signal"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
-serde = { version = "1.0.230", features = ["derive"] }
 signal-hook = "0.4.6"
-toml = "1.2.3"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "std"] }
 
 [dev-dependencies]
-nix = { version = "0.32.0", features = ["fs", "poll", "term"] }
+nix = { version = "0.32.0", features = ["fs", "term"] }
 tempfile = "3.27.0"

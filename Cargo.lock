@@ -41,7 +41,6 @@ version = "0.1.0"
 dependencies = [
  "nix",
  "ratatui",
- "serde",
  "signal-hook 0.4.6",
  "tempfile",
  "toml",

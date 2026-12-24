@@ -15,7 +15,8 @@ mod tests;
 
 pub const TICK_INTERVAL: Duration = Duration::from_millis(50);
 const READY_CHECK_INTERVAL: Duration = Duration::from_millis(200);
-const OUTPUT_QUEUE_LINES: usize = 1024;
+/// A tick that returns at least this many entries probably left more in the queue.
+pub const OUTPUT_QUEUE_LINES: usize = 1024;
 
 pub struct Supervisor {
     /// In start order: dependencies come before the services that need them.
@@ -83,11 +84,16 @@ impl Service {
         &self.state
     }
 
+    /// The main process has ended and only the clean-up remains.
+    fn is_ending(&self) -> bool {
+        self.process.as_ref().is_some_and(ServiceProcess::has_exited)
+    }
+
     /// A task without a port that ended successfully also counts, so that
     /// a quick preparation step does not hold back the services after it.
     fn satisfies_dependents(&self) -> bool {
         match self.state {
-            ServiceState::Running => true,
+            ServiceState::Running => !self.is_ending(),
             ServiceState::Exited => self.spec.ready_port.is_none(),
             _ => false,
         }
@@ -127,12 +133,15 @@ impl Supervisor {
         if self.phase == Phase::ShuttingDown {
             return;
         }
-        if self.services[index].process.is_some() {
-            self.note(index, "restarting");
-            self.stop_service(index, AfterStop::Restart, now);
-        } else {
-            self.services[index].state = ServiceState::Waiting;
-        }
+        let service = &mut self.services[index];
+        let Some(process) = &mut service.process else {
+            service.state = ServiceState::Waiting;
+            return;
+        };
+        process.request_stop(now);
+        // Also replaces a pending failure: the user has asked for a new attempt.
+        service.state = ServiceState::Stopping(AfterStop::Restart);
+        self.note(index, "restarting");
     }
 
     /// Later ticks stop every service, dependents before their dependencies.
@@ -244,7 +253,7 @@ impl Supervisor {
             let ServiceState::Starting { port, deadline, next_check } = self.services[index].state else {
                 continue;
             };
-            if now < next_check {
+            if now < next_check || self.services[index].is_ending() {
                 continue;
             }
             if accepts_connections(port) {

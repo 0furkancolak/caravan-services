@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Instant;
 
 use crate::signals::StopSignals;
-use crate::supervisor::{LogEntry, LogSource, Supervisor, TICK_INTERVAL};
+use crate::supervisor::{LogEntry, LogSource, OUTPUT_QUEUE_LINES, Supervisor, TICK_INTERVAL};
 
 pub fn run(supervisor: &mut Supervisor, signals: &StopSignals, out: &mut impl Write) -> io::Result<()> {
     loop {
@@ -13,8 +13,9 @@ pub fn run(supervisor: &mut Supervisor, signals: &StopSignals, out: &mut impl Wr
         if signals.take() {
             supervisor.stop_or_kill(now);
         }
-        for entry in supervisor.tick(now) {
-            write_entry(out, supervisor, &entry)?;
+        let entries = supervisor.tick(now);
+        for entry in &entries {
+            write_entry(out, supervisor, entry)?;
         }
         out.flush()?;
         if supervisor.is_idle() {
@@ -23,7 +24,9 @@ pub fn run(supervisor: &mut Supervisor, signals: &StopSignals, out: &mut impl Wr
         if supervisor.has_failed_service() {
             supervisor.begin_shutdown();
         }
-        thread::sleep(TICK_INTERVAL);
+        if entries.len() < OUTPUT_QUEUE_LINES {
+            thread::sleep(TICK_INTERVAL);
+        }
     }
 }
 

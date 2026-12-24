@@ -59,7 +59,7 @@ depends_on = ["db"]
 | `directory` | Çalışma dizini, TOML dosyasının dizinine göre | TOML dosyasının dizini |
 | `environment` | Mevcut ortama eklenen değişkenler, değerler tırnaklı metin | boş |
 | `depends_on` | Önce hazır olması gereken servisler | boş |
-| `ready_port` | Bağlantı kabul edince servisi hazır sayan yerel TCP portu | yok |
+| `ready_port` | Bağlantı kabul edince servisi hazır sayan yerel TCP portu, her serviste farklı | yok |
 | `ready_timeout_secs` | Portun açılması için tanınan süre (1-3600) | 30 |
 | `stop_timeout_secs` | Kapanma isteğinden zorla öldürmeye kadar geçen süre (1-3600) | 5 |
 
@@ -67,7 +67,7 @@ depends_on = ["db"]
 
 - **Sıra:** Bağımlılıklar hazır olunca servis başlar. `ready_port` yoksa servis başladığı anda hazır sayılır. Döngü varsa hiçbir servis başlamaz ve döngü gösterilir: `dependency cycle: a -> b -> a`.
 - **Süreçler:** Her servis kendi süreç grubunda çalışır. Kapanışta gruba `SIGTERM`, süre dolunca `SIGKILL` gönderilir. Bağımlı servisler, bağımlı oldukları servislerden önce kapanır. Ana süreç kendiliğinden biterse arkada bıraktığı alt süreçler de kapatılır.
-- **Çıkış:** Aynı kapanış `q`, `Ctrl-C`, `SIGTERM`, `SIGHUP` ile, terminal penceresi kapanınca ve hata durumunda yapılır.
+- **Çıkış:** Aynı kapanış `q`, `Ctrl-C`, `SIGTERM`, `SIGHUP`, `SIGQUIT` ile, terminal penceresi kapanınca ve hata durumunda yapılır.
 - **Hata:** Ekranda bir servis hata verirse diğerleri çalışmaya devam eder, servisi `r` ile yeniden başlatabilirsiniz. Düz çıktıda ilk hata bütün servisleri kapatır.
 - **Çıkış kodu:** Başarıda ve kullanıcı isteğiyle kapanışta 0, yapılandırma veya servis hatasında 1, yanlış argümanda 2. Ekrandan çıkarken hatalı durumda servis varsa kod yine 1 olur.
 - **Loglar:** Servis başına son 2000 satır bellekte tutulur, 4096 bayttan uzun satırlar bölünür. Program yetişemezse servis yazarken bekler, bellek büyümez.
@@ -84,5 +84,5 @@ depends_on = ["db"]
 - Hazır olma denetimi yalnızca yerel TCP portuna bağlanır, HTTP yanıtına bakmaz.
 - Servislerin standart girdisi kapalıdır, klavye bekleyen komutlar çalışmaz.
 - Loglar diske yazılmaz, renkleri kaldırılır ve satır sonu gelmeden gösterilmez. Çıktısı terminal olmayınca tamponlayan programların logları gecikebilir.
-- Servisin kendi yazdığı gizli değerler gizlenmez. Program ortam değişkenlerini ve komutları ekrana yazmaz.
+- Servisin kendi yazdığı gizli değerler gizlenmez. Program ortam değişkenlerini ve komutları ekrana yazmaz, yapılandırma hataları da ortam değerlerini içermez, yalnızca satırı ve alanı gösterir.
 - En fazla 64 servis ve 1 MiB yapılandırma dosyası kabul edilir.

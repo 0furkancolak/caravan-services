@@ -82,6 +82,23 @@ fn hangup_leaves_no_process_behind() {
 }
 
 #[test]
+fn quit_leaves_no_process_behind() {
+    assert_leaves_no_process_behind(Signal::SIGQUIT);
+}
+
+#[test]
+fn the_last_lines_of_a_chatty_service_are_kept() {
+    const LINES: usize = 60_000;
+    let project = Project::new(&format!(
+        "services.a = {{ command = 'yes \"\" | head -n {LINES}; echo FINAL-ERROR; exit 1' }}"
+    ));
+    let output = program(&project).output().unwrap();
+    let text = stdout(&output);
+    assert_eq!(text.lines().filter(|line| *line == "a | ").count(), LINES);
+    assert!(position(&text, "a | FINAL-ERROR") < position(&text, "a | -- failed"));
+}
+
+#[test]
 fn a_failing_service_stops_the_others() {
     let project = Project::new(&format!(
         r#"
