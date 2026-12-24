@@ -13,7 +13,7 @@ use std::thread::{self, JoinHandle};
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::pty::{Winsize, openpty};
-use nix::sys::signal::Signal;
+use nix::sys::signal::{Signal, kill};
 use support::{Project, assert_all_gone, send, wait_for_exit, wait_until};
 
 const CONFIG: &str = r#"
@@ -168,4 +168,31 @@ fn a_failed_service_keeps_the_screen_open() {
     project.wait_for_ids("ids", 2);
     screen.press(b"q");
     assert_eq!(wait_for_exit(&mut screen.child).code(), Some(1));
+}
+
+#[test]
+fn stops_and_starts_one_service_and_reads_the_config_again() {
+    let project = Project::new(CONFIG);
+    let mut screen = Screen::open(&project);
+    let first_db = project.wait_for_ids("db-ids", 1);
+    let mut ids = project.wait_for_ids("web-ids", 1);
+    screen.press(b"s");
+    wait_until("db to stop", || kill(first_db[0], None).is_err());
+    screen.press(b"s");
+    ids.extend(project.wait_for_ids("db-ids", 2));
+
+    let config_path = project.path().join("caravan-services.toml");
+    std::fs::write(&config_path, "services.db = 5").unwrap();
+    screen.press(b"R");
+    screen.wait_for_text("config not reloaded");
+    let extended =
+        format!("{CONFIG}\n[services.extra]\ncommand = \"echo $$ >> extra-ids; exec sleep 600\"\n");
+    std::fs::write(&config_path, extended).unwrap();
+    screen.press(b"R");
+    ids.extend(project.wait_for_ids("extra-ids", 1));
+
+    screen.press(b"q");
+    assert!(wait_for_exit(&mut screen.child).success());
+    assert_eq!(project.wait_for_ids("web-ids", 1).len(), 1, "web must not restart");
+    assert_all_gone(&ids);
 }

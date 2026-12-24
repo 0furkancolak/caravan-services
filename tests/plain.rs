@@ -172,3 +172,32 @@ fn a_missing_config_and_a_wrong_option_are_errors() {
     let wrong_option = program(&project).arg("--wrong").output().unwrap();
     assert_eq!(wrong_option.status.code(), Some(2));
 }
+
+#[test]
+fn a_job_finishes_before_its_dependents_and_a_failed_service_is_tried_again() {
+    let project = Project::new(
+        r#"
+        services.migrate = { command = "sleep 0.3; echo migrated >> steps", once = true }
+
+        [services.flaky]
+        command = "echo flaky >> steps; [ $(grep -c flaky steps) = 2 ] || exit 1"
+        depends_on = ["migrate"]
+        restart = "on-failure"
+        "#,
+    );
+    let output = program(&project).output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let steps = std::fs::read_to_string(project.path().join("steps")).unwrap();
+    assert_eq!(steps, "migrated\nflaky\nflaky\n");
+    position(&stdout(&output), "restart 1 of 10");
+}
+
+#[cfg(not(feature = "gui"))]
+#[test]
+fn asking_for_a_missing_window_says_how_to_install_it() {
+    let project = Project::new("services.a = { command = \"echo $$ >> ids\" }");
+    let output = program(&project).arg("--gui").output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    position(&stderr(&output), "--features gui");
+    assert!(!project.path().join("ids").exists());
+}
