@@ -119,14 +119,16 @@ fn a_failing_service_stops_the_others() {
 }
 
 #[test]
-fn a_closed_output_stops_the_services() {
+fn a_closed_output_is_a_normal_stop() {
     let project = Project::new(&format!(
         "[services.family]\ncommand = \"{FAMILY}\"\n[services.chatty]\ncommand = \"while :; do echo x; sleep 0.1; done\"\n"
     ));
     let mut child = start(&project);
     let ids = project.wait_for_ids("ids", FAMILY_SIZE);
     drop(child.stdout.take());
-    assert_eq!(wait_for_exit(&mut child).code(), Some(1));
+    assert_eq!(wait_for_exit(&mut child).code(), Some(0));
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(stderr(&output), "");
     assert_all_gone(&ids);
 }
 

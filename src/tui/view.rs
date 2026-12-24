@@ -8,18 +8,23 @@ use super::App;
 use super::log_view::LogLine;
 use crate::supervisor::{LogSource, Service, ServiceState, Supervisor};
 
-const KEYS: &str = " ↑/↓ select   r restart   PgUp/PgDn/←/→ scroll   End follow   q quit";
-const KEYS_WHILE_STOPPING: &str = " Stopping the services...   q again to kill them now";
-const LIST_WIDTH_PERCENT: u16 = 30;
-/// Fits the longest label of `state_label`.
-const STATE_WIDTH: usize = 8;
+/// Quitting comes first, so it stays visible when the line is cut.
+const KEYS: &str = " q quit  r restart  ↑/↓ select  PgUp/PgDn/←/→/End scroll";
+const KEYS_WHILE_STOPPING: &str = " q again to kill now  Stopping the services...";
+const SCROLLED: &str = "(scrolled) ";
+const BORDERS: usize = 2;
+const TITLE_SPACES: usize = 2;
+/// Fits the longest label of `state_label` and a space.
+const STATE_WIDTH: usize = 9;
 
 pub fn draw(frame: &mut Frame, supervisor: &Supervisor, app: &mut App) {
     let [main_area, keys_area] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
-    let [list_area, log_area] =
-        Layout::horizontal([Constraint::Percentage(LIST_WIDTH_PERCENT), Constraint::Fill(1)])
-            .areas(main_area);
+    let [list_area, log_area] = Layout::horizontal([
+        Constraint::Length(list_width(supervisor.services(), main_area)),
+        Constraint::Fill(1),
+    ])
+    .areas(main_area);
 
     draw_services(frame, list_area, supervisor.services(), app.selected);
     draw_log(frame, log_area, &supervisor.services()[app.selected], app);
@@ -27,11 +32,28 @@ pub fn draw(frame: &mut Frame, supervisor: &Supervisor, app: &mut App) {
     frame.render_widget(Paragraph::new(keys).style(Style::new().fg(Color::DarkGray)), keys_area);
 }
 
+/// Wide enough for every name, but at most half of the screen.
+fn list_width(services: &[Service], area: Rect) -> u16 {
+    let longest_name = services.iter().map(|service| service.name().len()).max().unwrap_or_default();
+    let wanted = longest_name + STATE_WIDTH + BORDERS;
+    u16::try_from(wanted).unwrap_or(u16::MAX).min(area.width / 2)
+}
+
+/// Names are ASCII, so one byte is one column.
+fn shorten(name: &str, width: usize) -> String {
+    if name.len() <= width {
+        return name.to_string();
+    }
+    let kept: String = name.chars().take(width.saturating_sub(1)).collect();
+    format!("{kept}…")
+}
+
 fn draw_services(frame: &mut Frame, area: Rect, services: &[Service], selected: usize) {
+    let name_width = usize::from(area.width).saturating_sub(STATE_WIDTH + BORDERS);
     let items = services.iter().map(|service| {
         let (label, color) = state_label(service.state());
-        let state = Span::styled(format!("{label:STATE_WIDTH$} "), color);
-        ListItem::new(Line::from(vec![state, Span::raw(service.name())]))
+        let state = Span::styled(format!("{label:STATE_WIDTH$}"), color);
+        ListItem::new(Line::from(vec![state, Span::raw(shorten(service.name(), name_width))]))
     });
     let list = List::new(items)
         .block(Block::bordered().title(" Services "))
@@ -42,11 +64,17 @@ fn draw_services(frame: &mut Frame, area: Rect, services: &[Service], selected: 
 
 fn draw_log(frame: &mut Frame, area: Rect, service: &Service, app: &mut App) {
     let log = &mut app.logs[app.selected];
-    log.set_height(Block::bordered().inner(area).height.into());
+    let inner = Block::bordered().inner(area);
+    log.set_height(inner.height.into());
+    let longest = log.visible().map(|line| styled_line(line).width()).max().unwrap_or_default();
+    log.limit_column(u16::try_from(longest).unwrap_or(u16::MAX).saturating_sub(inner.width));
+
+    let marker = if log.is_scrolled() { SCROLLED } else { "" };
+    let name_width = usize::from(inner.width).saturating_sub(marker.len() + TITLE_SPACES);
+    let title = format!(" {} {marker}", shorten(service.name(), name_width));
     let lines: Vec<Line> = log.visible().map(styled_line).collect();
-    let position = if log.is_following() { "" } else { "(scrolled) " };
-    let block = Block::bordered().title(format!(" {} {position}", service.name()));
-    frame.render_widget(Paragraph::new(lines).block(block).scroll((0, log.column())), area);
+    let text = Paragraph::new(lines).block(Block::bordered().title(title)).scroll((0, log.column()));
+    frame.render_widget(text, area);
 }
 
 fn styled_line(line: &LogLine) -> Line<'_> {

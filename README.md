@@ -13,12 +13,12 @@ cargo run --locked -- example/caravan-services.toml
 Örnek dosya `python3` kullanır ve 15432 portunu açar. `cargo install --path .` ile kurduktan sonra, `caravan-services.toml` dosyasının bulunduğu dizinde yalnızca `caravan-services` yazabilirsiniz.
 
 ```text
-┌ Services ──────────────────┐┌ api ─────────────────────────────────────┐
-│running  db                 ││-- started, process 3844                  │
-│running  api                ││dev request 1                             │
-│running  web                ││dev request 2                             │
-└────────────────────────────┘└──────────────────────────────────────────┘
- ↑/↓ select   r restart   PgUp/PgDn/←/→ scroll   End follow   q quit
+┌ Services ──┐┌ api ─────────────────────────────────────────┐
+│running  db ││-- waiting for db                             │
+│running  api││-- started, process 3844                      │
+│running  web││dev request 1                                 │
+└────────────┘└──────────────────────────────────────────────┘
+ q quit  r restart  ↑/↓ select  PgUp/PgDn/←/→/End scroll
 ```
 
 | Tuş | İşlev |
@@ -34,6 +34,7 @@ Terminal yoksa (boru, CI) ya da `--plain` verilirse loglar satır satır yazıl�
 
 ```text
 db  | -- started, process 3453
+api | -- waiting for db
 db  | -- ready on port 15432
 api | -- started, process 3457
 api | dev request 1
@@ -65,15 +66,16 @@ depends_on = ["db"]
 
 ## Nasıl çalışır
 
-- **Sıra:** Bağımlılıklar hazır olunca servis başlar. `ready_port` yoksa servis başladığı anda hazır sayılır. Döngü varsa hiçbir servis başlamaz ve döngü gösterilir: `dependency cycle: a -> b -> a`.
+- **Sıra:** Bağımlılıklar hazır olunca servis başlar. `ready_port` yoksa servis başladığı anda hazır sayılır. Döngü varsa hiçbir servis başlamaz ve döngü gösterilir: `dependency cycle: a -> b -> a`. Bekleyen servisin logunda neyi beklediği yazar: `waiting for db`.
 - **Süreçler:** Her servis kendi süreç grubunda çalışır. Kapanışta gruba `SIGTERM`, süre dolunca `SIGKILL` gönderilir. Bağımlı servisler, bağımlı oldukları servislerden önce kapanır. Ana süreç kendiliğinden biterse arkada bıraktığı alt süreçler de kapatılır.
 - **Çıkış:** Aynı kapanış `q`, `Ctrl-C`, `SIGTERM`, `SIGHUP`, `SIGQUIT` ile, terminal penceresi kapanınca ve hata durumunda yapılır.
 - **Hata:** Ekranda bir servis hata verirse diğerleri çalışmaya devam eder, servisi `r` ile yeniden başlatabilirsiniz. Düz çıktıda ilk hata bütün servisleri kapatır.
-- **Çıkış kodu:** Başarıda ve kullanıcı isteğiyle kapanışta 0, yapılandırma veya servis hatasında 1, yanlış argümanda 2. Ekrandan çıkarken hatalı durumda servis varsa kod yine 1 olur.
+- **Çıkış kodu:** Başarıda ve kullanıcı isteğiyle kapanışta 0 (`| head` gibi çıktıyı okuyan program kapanınca da), yapılandırma veya servis hatasında 1, yanlış argümanda 2. Ekrandan çıkarken hatalı durumda servis varsa kod yine 1 olur.
 - **Loglar:** Servis başına son 2000 satır bellekte tutulur, 4096 bayttan uzun satırlar bölünür. Program yetişemezse servis yazarken bekler, bellek büyümez.
 
 ## Sınırlar
 
+- Yapılandırma yalnızca açılışta okunur. Dosyayı değiştirdikten sonra `r` eski ayarla çalıştırır ve bunu servisin logunda söyler. Yeni ayar için programı kapatıp yeniden açmanız gerekir.
 - macOS'ta çalıştırma **denenmedi**. Geliştirme ve testler Linux'ta yapıldı. macOS (Apple Silicon) hedefi için yalnızca derleyici ve clippy denetimi yapıldı.
 - Windows desteklenmez.
 - Program `SIGKILL` ile öldürülürse kapanış kodu çalışamaz ve servisler geride kalır.

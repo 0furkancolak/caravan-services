@@ -200,3 +200,31 @@ fn a_service_whose_main_process_ended_never_becomes_ready() {
     assert!(supervisor.failures()[0].contains("ended before port"));
     assert_eq!(state(&supervisor, 1), &ServiceState::Waiting);
 }
+
+#[test]
+fn a_waiting_service_names_the_missing_dependencies() {
+    let (listener, db_port) = listener_on_free_port();
+    let (cache_listener, cache_port) = listener_on_free_port();
+    drop((listener, cache_listener));
+    let waiting_on_port = |name, port| {
+        let mut service = spec(name, "sleep 600", &[]);
+        service.ready_port = Some(port);
+        service.ready_timeout = TEST_TIMEOUT;
+        service
+    };
+    let mut supervisor = Supervisor::new(vec![
+        waiting_on_port("cache", cache_port),
+        waiting_on_port("db", db_port),
+        spec("api", "sleep 600", &["db", "cache"]),
+    ]);
+    let waits = |texts: Vec<String>| -> Vec<String> {
+        texts.into_iter().filter(|text| text.starts_with("waiting")).collect()
+    };
+    let first = tick_until(&mut supervisor, |_| true);
+    assert_eq!(waits(first), ["waiting for db, cache"]);
+
+    let _db = TcpListener::bind((Ipv4Addr::LOCALHOST, db_port)).unwrap();
+    let second = tick_until(&mut supervisor, |supervisor| state(supervisor, 1) == &ServiceState::Running);
+    assert_eq!(waits(second), ["waiting for cache"]);
+    supervisor.shut_down_and_wait();
+}

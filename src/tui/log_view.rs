@@ -4,7 +4,6 @@ use crate::supervisor::LogSource;
 
 /// Together with the line length limit this bounds the memory of each service.
 pub const MAX_LINES: usize = 2000;
-const MAX_COLUMN: u16 = 4096;
 const COLUMN_STEP: u16 = 16;
 
 pub struct LogLine {
@@ -28,7 +27,7 @@ impl LogView {
             self.lines.pop_front();
         }
         self.lines.push_back(LogLine { source, text });
-        if !self.is_following() {
+        if self.hidden_below > 0 {
             self.hidden_below = (self.hidden_below + 1).min(self.max_hidden_below());
         }
     }
@@ -44,8 +43,13 @@ impl LogView {
         self.lines.range(end.saturating_sub(self.height)..end)
     }
 
-    pub fn is_following(&self) -> bool {
-        self.hidden_below == 0
+    /// Keeps the end of the longest visible line on the screen.
+    pub fn limit_column(&mut self, max_column: u16) {
+        self.column = self.column.min(max_column);
+    }
+
+    pub fn is_scrolled(&self) -> bool {
+        self.hidden_below > 0 || self.column > 0
     }
 
     pub fn column(&self) -> u16 {
@@ -65,7 +69,7 @@ impl LogView {
     }
 
     pub fn scroll_right(&mut self) {
-        self.column = (self.column + COLUMN_STEP).min(MAX_COLUMN);
+        self.column = self.column.saturating_add(COLUMN_STEP);
     }
 
     pub fn follow_end(&mut self) {

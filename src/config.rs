@@ -45,13 +45,32 @@ pub struct ServiceSpec {
     pub stop_timeout: Duration,
 }
 
-/// Reads and validates the file. The services are returned in start order.
-pub fn load(path: &Path) -> Result<Vec<ServiceSpec>, String> {
+pub struct Config {
+    /// In start order.
+    pub services: Vec<ServiceSpec>,
+    pub source: ConfigSource,
+}
+
+/// The file as it was read at startup. Not `Debug`, because it may hold secrets.
+pub struct ConfigSource {
+    path: PathBuf,
+    text: String,
+}
+
+impl ConfigSource {
+    pub fn has_changed(&self) -> bool {
+        read_limited(&self.path).as_ref() != Ok(&self.text)
+    }
+}
+
+/// Reads and validates the file.
+pub fn load(path: &Path) -> Result<Config, String> {
     let in_file = |problem: String| format!("{}: {problem}", path.display());
     let text = read_limited(path).map_err(in_file)?;
     let absolute = std::path::absolute(path).map_err(|error| in_file(error.to_string()))?;
     let base_directory = absolute.parent().unwrap_or(Path::new("/"));
-    parse(&text, base_directory).map_err(in_file)
+    let services = parse(&text, base_directory).map_err(in_file)?;
+    Ok(Config { services, source: ConfigSource { path: path.to_path_buf(), text } })
 }
 
 fn read_limited(path: &Path) -> Result<String, String> {

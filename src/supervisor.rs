@@ -37,6 +37,8 @@ pub struct Service {
     spec: ServiceSpec,
     state: ServiceState,
     process: Option<ServiceProcess>,
+    /// The dependencies last named in the log, to write them only when they change.
+    announced_wait: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +86,11 @@ impl Service {
         &self.state
     }
 
+    fn wait_to_start(&mut self) {
+        self.state = ServiceState::Waiting;
+        self.announced_wait.clear();
+    }
+
     /// The main process has ended and only the clean-up remains.
     fn is_ending(&self) -> bool {
         self.process.as_ref().is_some_and(ServiceProcess::has_exited)
@@ -105,7 +112,12 @@ impl Supervisor {
         let (output_sender, output) = sync_channel(OUTPUT_QUEUE_LINES);
         let services = specs
             .into_iter()
-            .map(|spec| Service { spec, state: ServiceState::Waiting, process: None })
+            .map(|spec| Service {
+                spec,
+                state: ServiceState::Waiting,
+                process: None,
+                announced_wait: Vec::new(),
+            })
             .collect();
         Self { services, output_sender, output, entries: Vec::new(), phase: Phase::Running }
     }
@@ -122,6 +134,7 @@ impl Supervisor {
             Phase::Running => {
                 self.check_ports(now);
                 self.start_unblocked_services(now);
+                self.announce_waits();
             }
             Phase::ShuttingDown => self.stop_services_without_dependents(now),
         }
@@ -135,7 +148,7 @@ impl Supervisor {
         }
         let service = &mut self.services[index];
         let Some(process) = &mut service.process else {
-            service.state = ServiceState::Waiting;
+            service.wait_to_start();
             return;
         };
         process.request_stop(now);
@@ -198,12 +211,15 @@ impl Supervisor {
 
     /// Describes the services that failed or could never start.
     pub fn failures(&self) -> Vec<String> {
-        let describe = |service: &Service| match &service.state {
+        let describe = |(index, service): (usize, &Service)| match &service.state {
             ServiceState::Failed(reason) => Some(format!("{}: {reason}", service.name())),
-            ServiceState::Waiting => Some(format!("{}: a dependency is not available", service.name())),
+            ServiceState::Waiting => {
+                let missing = self.missing_dependencies(index).join(", ");
+                Some(format!("{}: could not start without {missing}", service.name()))
+            }
             _ => None,
         };
-        self.services.iter().filter_map(describe).collect()
+        self.services.iter().enumerate().filter_map(describe).collect()
     }
 
     pub fn has_failed_service(&self) -> bool {
@@ -243,6 +259,7 @@ impl Supervisor {
             ServiceState::Exited => self.note(index, "exited"),
             ServiceState::Stopped => self.note(index, "stopped"),
             ServiceState::Failed(reason) => self.note(index, format!("failed: {reason}")),
+            ServiceState::Waiting => return self.services[index].wait_to_start(),
             _ => {}
         }
         self.services[index].state = state;
@@ -276,17 +293,34 @@ impl Supervisor {
 
     fn start_unblocked_services(&mut self, now: Instant) {
         for index in 0..self.services.len() {
-            if self.services[index].state == ServiceState::Waiting && self.dependencies_are_ready(index) {
+            if self.services[index].state == ServiceState::Waiting
+                && self.missing_dependencies(index).is_empty()
+            {
                 self.start_service(index, now);
             }
         }
     }
 
-    fn dependencies_are_ready(&self, index: usize) -> bool {
-        let is_ready = |name: &String| {
+    fn missing_dependencies(&self, index: usize) -> Vec<&str> {
+        let is_ready = |name: &str| {
             self.services.iter().any(|service| service.name() == name && service.satisfies_dependents())
         };
-        self.services[index].spec.depends_on.iter().all(is_ready)
+        let dependencies = self.services[index].spec.depends_on.iter().map(String::as_str);
+        dependencies.filter(|name| !is_ready(name)).collect()
+    }
+
+    fn announce_waits(&mut self) {
+        for index in 0..self.services.len() {
+            if self.services[index].state != ServiceState::Waiting {
+                continue;
+            }
+            let missing: Vec<String> =
+                self.missing_dependencies(index).into_iter().map(str::to_string).collect();
+            if missing != self.services[index].announced_wait {
+                self.note(index, format!("waiting for {}", missing.join(", ")));
+                self.services[index].announced_wait = missing;
+            }
+        }
     }
 
     fn start_service(&mut self, index: usize, now: Instant) {

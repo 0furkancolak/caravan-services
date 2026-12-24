@@ -117,3 +117,19 @@ fn rejects_files_that_are_too_large() {
     std::fs::write(&path, "#".repeat(MAX_CONFIG_BYTES as usize + 1)).unwrap();
     assert!(load(&path).err().unwrap().contains("larger than"));
 }
+
+#[test]
+fn notices_when_the_file_changes_after_loading() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("services.toml");
+    let text = "services.a = { command = \"x\" }";
+    std::fs::write(&path, text).unwrap();
+    let source = load(&path).unwrap_or_else(|error| panic!("{error}")).source;
+
+    std::fs::write(&path, text).unwrap();
+    assert!(!source.has_changed(), "saving the same text is not a change");
+    std::fs::write(&path, text.replace('x', "y")).unwrap();
+    assert!(source.has_changed());
+    std::fs::remove_file(&path).unwrap();
+    assert!(source.has_changed());
+}

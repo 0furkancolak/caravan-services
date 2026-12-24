@@ -8,6 +8,14 @@ use crate::signals::StopSignals;
 use crate::supervisor::{LogEntry, LogSource, OUTPUT_QUEUE_LINES, Supervisor, TICK_INTERVAL};
 
 pub fn run(supervisor: &mut Supervisor, signals: &StopSignals, out: &mut impl Write) -> io::Result<()> {
+    match run_loop(supervisor, signals, out) {
+        // The reader has seen enough, as in `| head`. The caller still stops the services.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
+}
+
+fn run_loop(supervisor: &mut Supervisor, signals: &StopSignals, out: &mut impl Write) -> io::Result<()> {
     loop {
         let now = Instant::now();
         if signals.take() {

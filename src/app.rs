@@ -7,12 +7,12 @@ use crate::supervisor::Supervisor;
 use crate::{config, plain, tui};
 
 pub fn run(config_path: &Path, screen: Screen) -> Result<(), String> {
-    let specs = config::load(config_path)?;
+    let config = config::load(config_path)?;
     let signals = StopSignals::register().map_err(|error| format!("cannot handle signals: {error}"))?;
-    let mut supervisor = Supervisor::new(specs);
+    let mut supervisor = Supervisor::new(config.services);
 
     let result = match screen {
-        Screen::Auto if has_terminal() => tui::run(&mut supervisor, &signals),
+        Screen::Auto if has_terminal() => tui::run(&mut supervisor, &signals, config.source),
         _ => plain::run(&mut supervisor, &signals, &mut std::io::stdout().lock()),
     };
     supervisor.shut_down_and_wait();
