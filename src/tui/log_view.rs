@@ -1,46 +1,26 @@
-use std::collections::VecDeque;
+use std::ops::Range;
 
-use crate::supervisor::LogSource;
+use crate::log_buffer::{LogBuffer, LogLine};
 
-/// Together with the line length limit this bounds the memory of each service.
-pub const MAX_LINES: usize = 2000;
 const COLUMN_STEP: u16 = 16;
 
-pub struct LogLine {
-    pub source: LogSource,
-    pub text: String,
-}
-
-/// The kept lines of one service and the part of them that is on the screen.
+/// The part of a log that is on the screen.
 #[derive(Default)]
 pub struct LogView {
-    lines: VecDeque<LogLine>,
-    /// Lines hidden below the visible part. Zero follows the end.
-    hidden_below: usize,
+    /// The number of the first line below the visible part. Nothing follows the end.
+    end: Option<u64>,
     column: u16,
     height: usize,
 }
 
 impl LogView {
-    pub fn push(&mut self, source: LogSource, text: String) {
-        if self.lines.len() == MAX_LINES {
-            self.lines.pop_front();
-        }
-        self.lines.push_back(LogLine { source, text });
-        if self.hidden_below > 0 {
-            self.hidden_below = (self.hidden_below + 1).min(self.max_hidden_below());
-        }
-    }
-
     /// The height is also the page size for scrolling.
     pub fn set_height(&mut self, height: usize) {
         self.height = height;
-        self.hidden_below = self.hidden_below.min(self.max_hidden_below());
     }
 
-    pub fn visible(&self) -> impl Iterator<Item = &LogLine> {
-        let end = self.lines.len() - self.hidden_below;
-        self.lines.range(end.saturating_sub(self.height)..end)
+    pub fn visible<'a>(&self, log: &'a LogBuffer) -> impl Iterator<Item = &'a LogLine> + use<'a> {
+        log.lines().range(self.visible_range(log))
     }
 
     /// Keeps the end of the longest visible line on the screen.
@@ -49,19 +29,20 @@ impl LogView {
     }
 
     pub fn is_scrolled(&self) -> bool {
-        self.hidden_below > 0 || self.column > 0
+        self.end.is_some() || self.column > 0
     }
 
     pub fn column(&self) -> u16 {
         self.column
     }
 
-    pub fn scroll_up(&mut self) {
-        self.hidden_below = (self.hidden_below + self.height).min(self.max_hidden_below());
+    pub fn scroll_up(&mut self, log: &LogBuffer) {
+        let end = self.visible_range(log).end.saturating_sub(self.height);
+        self.scroll_to(end.max(self.height), log);
     }
 
-    pub fn scroll_down(&mut self) {
-        self.hidden_below = self.hidden_below.saturating_sub(self.height);
+    pub fn scroll_down(&mut self, log: &LogBuffer) {
+        self.scroll_to(self.visible_range(log).end + self.height, log);
     }
 
     pub fn scroll_left(&mut self) {
@@ -73,11 +54,23 @@ impl LogView {
     }
 
     pub fn follow_end(&mut self) {
-        self.hidden_below = 0;
+        self.end = None;
         self.column = 0;
     }
 
-    fn max_hidden_below(&self) -> usize {
-        self.lines.len().saturating_sub(self.height)
+    fn scroll_to(&mut self, end: usize, log: &LogBuffer) {
+        let reaches_the_end = end >= log.lines().len();
+        self.end = if reaches_the_end { None } else { Some(log.first_number() + end as u64) };
+    }
+
+    /// Old lines may have been dropped since the last scroll, so the end is checked again.
+    fn visible_range(&self, log: &LogBuffer) -> Range<usize> {
+        let count = log.lines().len();
+        let end = match self.end {
+            Some(end) => usize::try_from(end.saturating_sub(log.first_number())).unwrap_or(count),
+            None => count,
+        };
+        let end = end.max(self.height).min(count);
+        end.saturating_sub(self.height)..end
     }
 }

@@ -8,6 +8,8 @@ use std::sync::mpsc::SyncSender;
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 
+use crate::supervisor::ServiceId;
+
 #[cfg(test)]
 mod tests;
 
@@ -23,7 +25,7 @@ const ESCAPE: char = '\x1b';
 const BELL: char = '\x07';
 
 pub struct OutputLine {
-    pub service: usize,
+    pub service: ServiceId,
     pub text: String,
 }
 
@@ -32,7 +34,7 @@ pub struct OutputLine {
 /// group keeps the stream open. A full channel blocks the service instead of using memory.
 pub fn forward_lines(
     mut stream: impl Read + AsFd,
-    service: usize,
+    service: ServiceId,
     lines: &SyncSender<OutputLine>,
     writers_gone: &AtomicBool,
 ) {

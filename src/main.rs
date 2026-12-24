@@ -1,10 +1,12 @@
 mod app;
 mod cli;
 mod config;
+mod log_buffer;
 mod output;
 mod plain;
 mod process;
 mod readiness;
+mod session;
 mod signals;
 mod start_order;
 mod supervisor;

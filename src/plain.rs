@@ -41,10 +41,9 @@ fn run_loop(supervisor: &mut Supervisor, signals: &StopSignals, out: &mut impl W
 fn write_entry(out: &mut impl Write, supervisor: &Supervisor, entry: &LogEntry) -> io::Result<()> {
     let services = supervisor.services();
     let width = services.iter().map(|service| service.name().len()).max().unwrap_or_default();
-    let name = services[entry.service].name();
     let marker = match entry.source {
         LogSource::Service => "",
         LogSource::Supervisor => "-- ",
     };
-    writeln!(out, "{name:width$} | {marker}{}", entry.text)
+    writeln!(out, "{:width$} | {marker}{}", entry.name, entry.text)
 }

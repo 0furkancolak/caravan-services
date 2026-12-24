@@ -62,6 +62,10 @@ impl<'a> Field<'a> {
         self.value.get_ref().as_str().ok_or_else(|| self.error("must be a string in quotes"))
     }
 
+    pub fn boolean(&self) -> Result<bool, String> {
+        self.value.get_ref().as_bool().ok_or_else(|| self.error("must be true or false"))
+    }
+
     pub fn strings(&self) -> Result<Vec<&'a str>, String> {
         let values = self.value.get_ref().as_array();
         values

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, sync_channel};
 
 use super::*;
+use crate::config::{ReadyWhen, RestartPolicy};
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -12,15 +13,16 @@ fn spec(command: &str) -> ServiceSpec {
         directory: std::env::temp_dir(),
         environment: BTreeMap::from([("GREETING".to_string(), "hello".to_string())]),
         depends_on: Vec::new(),
-        ready_port: None,
+        ready: ReadyWhen::Started,
         ready_timeout: Duration::from_secs(5),
         stop_timeout: Duration::from_millis(300),
+        restart: RestartPolicy::Never,
     }
 }
 
 fn spawn(command: &str) -> (ServiceProcess, Receiver<OutputLine>) {
     let (sender, receiver) = sync_channel(100);
-    (ServiceProcess::spawn(&spec(command), 0, &sender).unwrap(), receiver)
+    (ServiceProcess::spawn(&spec(command), ServiceId(0), &sender).unwrap(), receiver)
 }
 
 fn wait_until_finished(process: &mut ServiceProcess) -> ExitStatus {

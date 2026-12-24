@@ -58,7 +58,7 @@ fn stops_at_the_end_of_the_data_when_another_process_keeps_the_pipe_open() {
     let (reader, mut writer) = std::io::pipe().unwrap();
     writer.write_all(b"first\nunfinished").unwrap();
     let (sender, receiver) = sync_channel(100);
-    forward_lines(reader, 0, &sender, &AtomicBool::new(true));
+    forward_lines(reader, ServiceId(0), &sender, &AtomicBool::new(true));
     drop(sender);
     let lines: Vec<String> = receiver.iter().map(|line| line.text).collect();
     assert_eq!(lines, ["first", "unfinished"]);

@@ -21,6 +21,7 @@ fn reads_every_field() {
         ready_port = 8080
         ready_timeout_secs = 10
         stop_timeout_secs = 2
+        restart = "on-failure"
 
         [services.db]
         command = "run-db"
@@ -33,12 +34,15 @@ fn reads_every_field() {
     assert_eq!(api.command, "run-api");
     assert_eq!(api.directory, base.path().join("backend"));
     assert_eq!(api.environment["MODE"], "dev");
-    assert_eq!(api.ready_port, Some(8080));
+    assert_eq!(api.ready, ReadyWhen::Passes(ReadyCheck::Port(8080)));
+    assert_eq!(api.restart, RestartPolicy::OnFailure);
     assert_eq!(api.ready_timeout, Duration::from_secs(10));
     assert_eq!(api.stop_timeout, Duration::from_secs(2));
 
     let db = &specs[0];
     assert_eq!(db.directory, base.path());
+    assert_eq!(db.ready, ReadyWhen::Started);
+    assert_eq!(db.restart, RestartPolicy::Never);
     assert_eq!(db.stop_timeout, DEFAULT_STOP_TIMEOUT);
 }
 
@@ -92,6 +96,9 @@ fn errors_name_the_line_but_never_quote_the_file() {
         ("depends_on = \"s3cret\"", "depends_on"),
         ("depends_on = [\"s3cret\"]", "depends_on"),
         ("directory = \"s3cret\"", "directory"),
+        ("ready_http = \"http://s3cret.example.com/\"", "ready_http"),
+        ("restart = \"s3cret\"", "restart"),
+        ("once = \"s3cret\"", "once"),
         ("stop_timeout_secs = 987654", "stop_timeout_secs"),
     ];
     for (line, expected) in cases {
@@ -132,4 +139,47 @@ fn notices_when_the_file_changes_after_loading() {
     assert!(source.has_changed());
     std::fs::remove_file(&path).unwrap();
     assert!(source.has_changed());
+}
+
+#[test]
+fn reads_http_checks_and_tasks() {
+    let text = r#"
+        services.api = { command = "x", ready_http = "http://localhost:8080/health" }
+        services.migrate = { command = "x", once = true }
+        services.web = { command = "x", once = false }
+    "#;
+    let specs = parse_in_temp(text).unwrap_or_else(|error| panic!("{error}"));
+    let endpoint = HttpEndpoint::parse("http://localhost:8080/health").unwrap();
+    assert_eq!(specs[0].ready, ReadyWhen::Passes(ReadyCheck::Http(endpoint)));
+    assert_eq!(specs[0].port(), Some(8080));
+    assert_eq!(specs[1].ready, ReadyWhen::Finished);
+    assert_eq!(specs[2].ready, ReadyWhen::Started);
+}
+
+#[test]
+fn rejects_conflicting_ready_conditions() {
+    let http = r#"ready_http = "http://localhost:80/""#;
+    for fields in [
+        format!("ready_port = 80, {http}"),
+        "ready_port = 80, once = true".to_string(),
+        format!("{http}, once = true"),
+    ] {
+        let error = error_of(&format!("services.a = {{ command = \"x\", {fields} }}"));
+        assert!(error.contains("cannot be used together"), "{fields} gave {error}");
+    }
+    let shared = format!(
+        "services.a = {{ command = \"x\", ready_port = 80 }}\nservices.b = {{ command = \"x\", {http} }}"
+    );
+    assert!(error_of(&shared).contains("same ready_port"));
+}
+
+#[test]
+fn a_failed_reload_reports_the_problem_without_the_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("services.toml");
+    std::fs::write(&path, "services.a = { command = \"x\" }").unwrap();
+    let source = load(&path).unwrap_or_else(|error| panic!("{error}")).source;
+    assert!(source.reload().is_ok());
+    std::fs::write(&path, "services.a = { }").unwrap();
+    assert_eq!(source.reload().err().unwrap(), "service \"a\": command is missing");
 }

@@ -1,5 +1,6 @@
 //! The interactive screen: service list on the left, logs of the selected service on the right.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::mem::ManuallyDrop;
 use std::time::Instant;
@@ -7,9 +8,9 @@ use std::time::Instant;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::config::ConfigSource;
+use crate::session::{LogChoice, Session};
 use crate::signals::StopSignals;
-use crate::supervisor::{LogSource, Supervisor, TICK_INTERVAL};
+use crate::supervisor::{Service, ServiceId, TICK_INTERVAL};
 use input::Input;
 use log_view::LogView;
 
@@ -19,15 +20,16 @@ mod log_view;
 mod tests;
 mod view;
 
-/// Short lines, so that they fit beside a wide list on a narrow terminal.
-const CONFIG_CHANGED: [&str; 3] =
-    ["config file has changed", "old one is still in use", "quit and start to reload"];
-
 struct App {
-    selected: usize,
-    /// One per service, in the same order as the supervisor.
-    logs: Vec<LogView>,
-    config: ConfigSource,
+    selected: ServiceId,
+    scope: LogScope,
+    views: BTreeMap<LogChoice, LogView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LogScope {
+    Selected,
+    All,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +37,9 @@ enum Action {
     SelectPrevious,
     SelectNext,
     Restart,
+    StopOrStart,
+    Reload,
+    SwitchLog,
     ScrollUp,
     ScrollDown,
     ScrollLeft,
@@ -43,7 +48,7 @@ enum Action {
     Quit,
 }
 
-pub fn run(supervisor: &mut Supervisor, signals: &StopSignals, config: ConfigSource) -> io::Result<()> {
+pub fn run(session: &mut Session, signals: &StopSignals) -> io::Result<()> {
     let mut terminal = match ratatui::try_init() {
         // Dropping a terminal whose window is closed panics twice and aborts the program,
         // which would leave the services running. The cursor is restored below instead.
@@ -53,32 +58,28 @@ pub fn run(supervisor: &mut Supervisor, signals: &StopSignals, config: ConfigSou
             return Err(error);
         }
     };
-    let result = run_loop(&mut terminal, supervisor, signals, config);
+    let result = run_loop(&mut terminal, session, signals);
     let cursor = terminal.show_cursor();
     result.and(cursor).and(ratatui::try_restore())
 }
 
-fn run_loop(
-    terminal: &mut DefaultTerminal,
-    supervisor: &mut Supervisor,
-    signals: &StopSignals,
-    config: ConfigSource,
-) -> io::Result<()> {
+fn run_loop(terminal: &mut DefaultTerminal, session: &mut Session, signals: &StopSignals) -> io::Result<()> {
     let input = Input::start()?;
-    let mut app = App::new(supervisor.services().len(), config);
+    let mut app = App::new(session);
     loop {
-        app.advance(supervisor, Instant::now());
-        if supervisor.is_shutting_down() && supervisor.is_idle() {
+        session.tick(Instant::now());
+        if session.is_finished() {
             return Ok(());
         }
-        terminal.draw(|frame| view::draw(frame, supervisor, &mut app))?;
+        app.keep_selection_valid(session);
+        terminal.draw(|frame| view::draw(frame, session, &mut app))?;
         if let Some(Event::Key(key)) = input.next_event(TICK_INTERVAL)?
             && let Some(action) = action_for(key)
         {
-            app.apply(action, supervisor, Instant::now());
+            app.apply(action, session, Instant::now());
         }
         if signals.take() {
-            supervisor.stop_or_kill(Instant::now());
+            session.stop_or_kill(Instant::now());
         }
     }
 }
@@ -91,6 +92,9 @@ fn action_for(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Action::Quit),
         KeyCode::Char('q') => Some(Action::Quit),
         KeyCode::Char('r') => Some(Action::Restart),
+        KeyCode::Char('s') => Some(Action::StopOrStart),
+        KeyCode::Char('R') => Some(Action::Reload),
+        KeyCode::Char('a') => Some(Action::SwitchLog),
         KeyCode::Up | KeyCode::Char('k') => Some(Action::SelectPrevious),
         KeyCode::Down | KeyCode::Char('j') => Some(Action::SelectNext),
         KeyCode::PageUp => Some(Action::ScrollUp),
@@ -103,41 +107,69 @@ fn action_for(key: KeyEvent) -> Option<Action> {
 }
 
 impl App {
-    fn new(service_count: usize, config: ConfigSource) -> Self {
-        let logs = (0..service_count).map(|_| LogView::default()).collect();
-        Self { selected: 0, logs, config }
+    fn new(session: &Session) -> Self {
+        // A valid config has at least one service.
+        let selected = session.services().first().map_or(ServiceId(0), Service::id);
+        Self { selected, scope: LogScope::Selected, views: BTreeMap::new() }
     }
 
-    fn advance(&mut self, supervisor: &mut Supervisor, now: Instant) {
-        for entry in supervisor.tick(now) {
-            self.logs[entry.service].push(entry.source, entry.text);
+    fn log_choice(&self) -> LogChoice {
+        match self.scope {
+            LogScope::Selected => LogChoice::Service(self.selected),
+            LogScope::All => LogChoice::All,
         }
     }
 
-    fn restart_selected(&mut self, supervisor: &mut Supervisor, now: Instant) {
-        if supervisor.is_shutting_down() {
-            return;
+    /// A reload can remove the selected service.
+    fn keep_selection_valid(&mut self, session: &Session) {
+        if session.service(self.selected).is_none()
+            && let Some(first) = session.services().first()
+        {
+            self.selected = first.id();
         }
-        if self.config.has_changed() {
-            for text in CONFIG_CHANGED {
-                self.logs[self.selected].push(LogSource::Supervisor, text.to_string());
-            }
-        }
-        supervisor.restart(self.selected, now);
+        self.views.retain(|choice, _| session.log(*choice).is_some());
     }
 
-    fn apply(&mut self, action: Action, supervisor: &mut Supervisor, now: Instant) {
-        let log = &mut self.logs[self.selected];
+    fn apply(&mut self, action: Action, session: &mut Session, now: Instant) {
+        session.dismiss_notice();
         match action {
-            Action::SelectPrevious => self.selected = self.selected.saturating_sub(1),
-            Action::SelectNext => self.selected = (self.selected + 1).min(self.logs.len() - 1),
-            Action::Restart => self.restart_selected(supervisor, now),
-            Action::ScrollUp => log.scroll_up(),
-            Action::ScrollDown => log.scroll_down(),
-            Action::ScrollLeft => log.scroll_left(),
-            Action::ScrollRight => log.scroll_right(),
-            Action::FollowEnd => log.follow_end(),
-            Action::Quit => supervisor.stop_or_kill(now),
+            Action::SelectPrevious => self.move_selection(session, |position| position.saturating_sub(1)),
+            Action::SelectNext => self.move_selection(session, |position| position + 1),
+            Action::Restart => session.restart(self.selected, now),
+            Action::StopOrStart => session.toggle(self.selected, now),
+            Action::Reload => session.reload(now),
+            Action::SwitchLog => self.switch_log(),
+            Action::Quit => session.stop_or_kill(now),
+            _ => self.scroll(action, session),
+        }
+    }
+
+    fn move_selection(&mut self, session: &Session, step: impl Fn(usize) -> usize) {
+        let services = session.services();
+        let position = services.iter().position(|service| service.id() == self.selected).unwrap_or(0);
+        if let Some(service) = services.get(step(position)) {
+            self.selected = service.id();
+        }
+    }
+
+    fn switch_log(&mut self) {
+        self.scope = match self.scope {
+            LogScope::Selected => LogScope::All,
+            LogScope::All => LogScope::Selected,
+        };
+    }
+
+    fn scroll(&mut self, action: Action, session: &Session) {
+        let choice = self.log_choice();
+        let Some(log) = session.log(choice) else { return };
+        let view = self.views.entry(choice).or_default();
+        match action {
+            Action::ScrollUp => view.scroll_up(log),
+            Action::ScrollDown => view.scroll_down(log),
+            Action::ScrollLeft => view.scroll_left(),
+            Action::ScrollRight => view.scroll_right(),
+            Action::FollowEnd => view.follow_end(),
+            _ => {}
         }
     }
 }

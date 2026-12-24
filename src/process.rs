@@ -16,6 +16,7 @@ use nix::unistd::Pid;
 
 use crate::config::ServiceSpec;
 use crate::output::{OutputLine, forward_lines};
+use crate::supervisor::ServiceId;
 
 #[cfg(test)]
 mod tests;
@@ -53,7 +54,11 @@ pub enum Progress {
 }
 
 impl ServiceProcess {
-    pub fn spawn(spec: &ServiceSpec, service: usize, output: &SyncSender<OutputLine>) -> io::Result<Self> {
+    pub fn spawn(
+        spec: &ServiceSpec,
+        service: ServiceId,
+        output: &SyncSender<OutputLine>,
+    ) -> io::Result<Self> {
         let child = Command::new("/bin/sh")
             .arg("-c")
             .arg(&spec.command)
@@ -118,7 +123,7 @@ impl ServiceProcess {
         Progress::Alive
     }
 
-    fn read_output(&mut self, service: usize, output: &SyncSender<OutputLine>) -> io::Result<()> {
+    fn read_output(&mut self, service: ServiceId, output: &SyncSender<OutputLine>) -> io::Result<()> {
         if let Some(stdout) = self.child.stdout.take() {
             let reader = self.spawn_reader(stdout, service, output)?;
             self.output_readers.push(reader);
@@ -133,7 +138,7 @@ impl ServiceProcess {
     fn spawn_reader(
         &self,
         stream: impl Read + AsFd + Send + 'static,
-        service: usize,
+        service: ServiceId,
         output: &SyncSender<OutputLine>,
     ) -> io::Result<JoinHandle<()>> {
         let output = output.clone();

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use toml::de::DeTable;
 
+use crate::readiness::{HttpEndpoint, ReadyCheck};
 use crate::start_order::{Dependencies, start_order};
 use document::{Field, Fields, error_at_line, parse_document};
 
@@ -29,20 +30,60 @@ const DEPENDS_ON: &str = "depends_on";
 const READY_PORT: &str = "ready_port";
 const READY_TIMEOUT: &str = "ready_timeout_secs";
 const STOP_TIMEOUT: &str = "stop_timeout_secs";
-const SERVICE_FIELDS: &[&str] =
-    &[COMMAND, DIRECTORY, ENVIRONMENT, DEPENDS_ON, READY_PORT, READY_TIMEOUT, STOP_TIMEOUT];
+const READY_HTTP: &str = "ready_http";
+const ONCE: &str = "once";
+const RESTART: &str = "restart";
+const SERVICE_FIELDS: &[&str] = &[
+    COMMAND,
+    DIRECTORY,
+    ENVIRONMENT,
+    DEPENDS_ON,
+    READY_PORT,
+    READY_HTTP,
+    READY_TIMEOUT,
+    STOP_TIMEOUT,
+    ONCE,
+    RESTART,
+];
+const RESTART_NEVER: &str = "never";
+const RESTART_ON_FAILURE: &str = "on-failure";
 
 /// A validated service. Not `Debug`, because the environment may hold secrets.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ServiceSpec {
     pub name: String,
     pub command: String,
     pub directory: PathBuf,
     pub environment: BTreeMap<String, String>,
     pub depends_on: Vec<String>,
-    pub ready_port: Option<u16>,
+    pub ready: ReadyWhen,
     pub ready_timeout: Duration,
     pub stop_timeout: Duration,
+    pub restart: RestartPolicy,
+}
+
+/// When the services that depend on this one may start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadyWhen {
+    Started,
+    Passes(ReadyCheck),
+    /// For a task such as a migration, which must end successfully first.
+    Finished,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestartPolicy {
+    Never,
+    OnFailure,
+}
+
+impl ServiceSpec {
+    pub fn port(&self) -> Option<u16> {
+        match &self.ready {
+            ReadyWhen::Passes(check) => Some(check.port()),
+            ReadyWhen::Started | ReadyWhen::Finished => None,
+        }
+    }
 }
 
 pub struct Config {
@@ -61,15 +102,23 @@ impl ConfigSource {
     pub fn has_changed(&self) -> bool {
         read_limited(&self.path).as_ref() != Ok(&self.text)
     }
+
+    /// The error leaves out the path, which the user already knows by now.
+    pub fn reload(&self) -> Result<Config, String> {
+        read_config(&self.path)
+    }
 }
 
 /// Reads and validates the file.
 pub fn load(path: &Path) -> Result<Config, String> {
-    let in_file = |problem: String| format!("{}: {problem}", path.display());
-    let text = read_limited(path).map_err(in_file)?;
-    let absolute = std::path::absolute(path).map_err(|error| in_file(error.to_string()))?;
+    read_config(path).map_err(|problem| format!("{}: {problem}", path.display()))
+}
+
+fn read_config(path: &Path) -> Result<Config, String> {
+    let text = read_limited(path)?;
+    let absolute = std::path::absolute(path).map_err(|error| error.to_string())?;
     let base_directory = absolute.parent().unwrap_or(Path::new("/"));
-    let services = parse(&text, base_directory).map_err(in_file)?;
+    let services = parse(&text, base_directory)?;
     Ok(Config { services, source: ConfigSource { path: path.to_path_buf(), text } })
 }
 
@@ -119,16 +168,16 @@ fn validate_name(name: &str) -> Result<(), String> {
 }
 
 fn read_service(name: &str, fields: &Fields, base_directory: &Path) -> Result<ServiceSpec, String> {
-    let ready_port = fields.get(READY_PORT).map(read_port).transpose()?;
     Ok(ServiceSpec {
         name: name.to_string(),
         command: read_command(fields)?,
         directory: read_directory(fields, base_directory)?,
         environment: fields.get(ENVIRONMENT).map(read_environment).transpose()?.unwrap_or_default(),
         depends_on: read_dependencies(fields)?.into_iter().map(str::to_string).collect(),
-        ready_port,
+        ready: read_ready_when(fields)?,
         ready_timeout: read_timeout(fields, READY_TIMEOUT, DEFAULT_READY_TIMEOUT)?,
         stop_timeout: read_timeout(fields, STOP_TIMEOUT, DEFAULT_STOP_TIMEOUT)?,
+        restart: fields.get(RESTART).map_or(Ok(RestartPolicy::Never), read_restart_policy)?,
     })
 }
 
@@ -153,6 +202,32 @@ fn read_directory(fields: &Fields, base_directory: &Path) -> Result<PathBuf, Str
         return Err(field.error("does not exist"));
     }
     Ok(directory)
+}
+
+fn read_ready_when(fields: &Fields) -> Result<ReadyWhen, String> {
+    let once = fields.get(ONCE).map(Field::boolean).transpose()?.unwrap_or(false);
+    match (fields.get(READY_PORT), fields.get(READY_HTTP)) {
+        (None, None) if once => Ok(ReadyWhen::Finished),
+        (None, None) => Ok(ReadyWhen::Started),
+        (Some(field), _) | (_, Some(field)) if once => {
+            Err(field.error("cannot be used together with once, which waits for the end"))
+        }
+        (Some(_), Some(http)) => Err(http.error("cannot be used together with ready_port")),
+        (Some(port), None) => Ok(ReadyWhen::Passes(ReadyCheck::Port(read_port(port)?))),
+        (None, Some(http)) => {
+            let endpoint = HttpEndpoint::parse(http.string()?)
+                .ok_or_else(|| http.error("must be an http:// address on localhost"))?;
+            Ok(ReadyWhen::Passes(ReadyCheck::Http(endpoint)))
+        }
+    }
+}
+
+fn read_restart_policy(field: &Field) -> Result<RestartPolicy, String> {
+    match field.string()? {
+        RESTART_NEVER => Ok(RestartPolicy::Never),
+        RESTART_ON_FAILURE => Ok(RestartPolicy::OnFailure),
+        _ => Err(field.error(&format!("must be {RESTART_NEVER:?} or {RESTART_ON_FAILURE:?}"))),
+    }
 }
 
 fn read_port(field: &Field) -> Result<u16, String> {
@@ -202,7 +277,7 @@ fn check_dependencies_exist(fields: &Fields, services: &DeTable) -> Result<(), S
 fn check_ports_differ(specs: &BTreeMap<String, ServiceSpec>) -> Result<(), String> {
     let mut owners = BTreeMap::new();
     for (name, spec) in specs {
-        let Some(port) = spec.ready_port else { continue };
+        let Some(port) = spec.port() else { continue };
         if let Some(owner) = owners.insert(port, name) {
             return Err(format!("services {owner:?} and {name:?} have the same ready_port {port}"));
         }
