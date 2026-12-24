@@ -13,7 +13,7 @@ const FAMILY: &str = "echo $$ >> ids; sh -c 'echo $$ >> ids; sleep 600 & echo $!
 const FAMILY_SIZE: usize = 3;
 
 fn program(project: &Project) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_dev-services"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_caravan-services"));
     command.current_dir(project.path()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     command
 }

@@ -5,16 +5,16 @@ use std::path::PathBuf;
 mod tests;
 
 pub const USAGE: &str = "\
-Usage: dev-services [--plain] [CONFIG]
+Usage: caravan-services [--plain] [CONFIG]
 
-Starts every service in CONFIG (default: dev-services.toml).
+Starts every service in CONFIG (default: caravan-services.toml).
 
 Options:
   --plain        Print logs as lines instead of opening the screen
   -h, --help     Show this help
   -V, --version  Show the version";
 
-const DEFAULT_CONFIG: &str = "dev-services.toml";
+const DEFAULT_CONFIG: &str = "caravan-services.toml";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {

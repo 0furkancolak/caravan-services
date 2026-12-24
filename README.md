@@ -1,4 +1,4 @@
-# dev-services
+# caravan-services
 
 Projenin servislerini birlikte çalıştırır. Servisleri bir TOML dosyasından okur, bağımlılık sırasıyla başlatır, loglarını tek terminal ekranında gösterir ve çıkarken başlattığı süreç gruplarının hepsini kapatır.
 
@@ -7,10 +7,10 @@ Projenin servislerini birlikte çalıştırır. Servisleri bir TOML dosyasından
 Rust kurulu bir makinede:
 
 ```sh
-cargo run --locked -- example/dev-services.toml
+cargo run --locked -- example/caravan-services.toml
 ```
 
-Örnek dosya `python3` kullanır ve 15432 portunu açar. `cargo install --path .` ile kurduktan sonra, `dev-services.toml` dosyasının bulunduğu dizinde yalnızca `dev-services` yazabilirsiniz.
+Örnek dosya `python3` kullanır ve 15432 portunu açar. `cargo install --path .` ile kurduktan sonra, `caravan-services.toml` dosyasının bulunduğu dizinde yalnızca `caravan-services` yazabilirsiniz.
 
 ```text
 ┌ Services ──────────────────┐┌ api ─────────────────────────────────────┐

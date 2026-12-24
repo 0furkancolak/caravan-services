@@ -20,7 +20,7 @@ pub fn run(config_path: &Path, screen: Screen) -> Result<(), String> {
     result.map_err(|error| format!("terminal or output error: {error}"))?;
     match supervisor.failures() {
         failures if failures.is_empty() => Ok(()),
-        failures => Err(failures.join("\n              ")),
+        failures => Err(failures.join("\n                  ")),
     }
 }
 

@@ -19,7 +19,7 @@ pub struct Project {
 impl Project {
     pub fn new(config: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
-        std::fs::write(directory.path().join("dev-services.toml"), config).unwrap();
+        std::fs::write(directory.path().join("caravan-services.toml"), config).unwrap();
         Self { directory }
     }
 

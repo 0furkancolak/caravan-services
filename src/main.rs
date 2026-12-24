@@ -24,7 +24,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Version) => {
-            println!("dev-services {}", env!("CARGO_PKG_VERSION"));
+            println!("caravan-services {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         Ok(Command::Run { config_path, screen }) => match app::run(&config_path, screen) {
@@ -43,5 +43,5 @@ fn main() -> ExitCode {
 
 /// Unlike `eprintln!` this does not panic when the terminal is already closed.
 fn report(message: &str) {
-    let _ = writeln!(std::io::stderr(), "dev-services: {message}");
+    let _ = writeln!(std::io::stderr(), "caravan-services: {message}");
 }
