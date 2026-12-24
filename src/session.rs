@@ -111,7 +111,7 @@ impl Session {
 
     /// Reads the config file again. The services keep their old settings if it is broken.
     pub fn reload(&mut self, now: Instant) {
-        if self.supervisor.is_shutting_down() {
+        if !self.supervisor.takes_orders() {
             return;
         }
         let notice = match self.config.reload() {
@@ -183,6 +183,22 @@ impl Session {
         for service in services {
             self.logs.entry(service.id()).or_default();
         }
+    }
+}
+
+/// Orders that only the window offers.
+#[cfg(feature = "gui")]
+impl Session {
+    pub fn start_all(&mut self, now: Instant) {
+        self.supervisor.start_all(now);
+    }
+
+    pub fn stop_all(&mut self) {
+        self.supervisor.stop_all();
+    }
+
+    pub fn takes_orders(&self) -> bool {
+        self.supervisor.takes_orders()
     }
 }
 

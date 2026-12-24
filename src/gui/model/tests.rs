@@ -47,20 +47,38 @@ impl Setup {
 }
 
 #[test]
-fn rows_show_state_port_and_uptime() {
+fn rows_show_what_is_known_about_a_service() {
     let mut setup = setup();
     let [api, db] = &setup.model.rows[..] else { panic!("two rows expected") };
-    assert_eq!((api.name.as_str(), api.state, api.details.as_str()), ("api", "waiting", ""));
-    assert_eq!((db.name.as_str(), db.details.as_str(), db.is_active), ("db", ":5432", true));
+    assert_eq!((api.name.as_str(), api.state, api.icon), ("api", "waiting", StateIcon::Waiting));
+    assert_eq!((api.port, api.uptime.as_deref(), api.process_id), (None, None, None));
+    assert_eq!((db.name.as_str(), db.port, db.is_active), ("db", Some(5432), true));
 
     let started_at = Instant::now();
     setup.session.stop(DB, started_at);
     setup.session.tick(started_at);
     setup.model.refresh(&setup.session, started_at + Duration::from_secs(75));
     let [api, db] = &setup.model.rows[..] else { panic!("two rows expected") };
-    assert_eq!((api.state, api.details.as_str()), ("running", "1m 15s"));
-    assert_eq!((db.state, db.is_active), ("stopped", false));
+    assert_eq!((api.state, api.uptime.as_deref()), ("running", Some("1m 15s")));
+    assert!(api.process_id.is_some());
+    assert_eq!(api.restart_count, 0);
+    assert_eq!((db.state, db.icon, db.is_active), ("stopped", StateIcon::Stopped, false));
     setup.session.shut_down_and_wait();
+}
+
+#[test]
+fn buttons_for_all_services_follow_their_states() {
+    let mut setup = setup();
+    assert!(setup.model.takes_orders() && setup.model.can_stop_all());
+    assert!(!setup.model.can_start_all());
+    setup.session.stop_all();
+    setup.refresh();
+    assert!(!setup.model.takes_orders());
+    setup.session.tick(Instant::now());
+    setup.refresh();
+    assert!(setup.model.takes_orders() && setup.model.can_start_all());
+    assert!(!setup.model.can_stop_all());
+    assert_eq!(setup.model.running_count(), 0);
 }
 
 #[test]

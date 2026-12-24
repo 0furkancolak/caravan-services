@@ -18,7 +18,7 @@ impl Supervisor {
     /// A service that the user has stopped takes the new settings but stays stopped.
     pub fn reload(&mut self, specs: Vec<ServiceSpec>, now: Instant) -> ReloadSummary {
         let mut summary = ReloadSummary::default();
-        if self.phase == Phase::ShuttingDown {
+        if self.phase != Phase::Running {
             return summary;
         }
         let mut previous = std::mem::take(&mut self.services);

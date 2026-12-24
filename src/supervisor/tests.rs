@@ -362,3 +362,55 @@ fn a_reloaded_service_may_take_over_the_port_of_another() {
     assert!(!texts.iter().any(|text| text.contains("already in use")), "{texts:?}");
     supervisor.shut_down_and_wait();
 }
+
+#[cfg(feature = "gui")]
+#[test]
+fn stop_all_keeps_the_order_and_start_all_brings_the_services_back() {
+    let mut job = spec("job", "true", &[]);
+    job.ready = ReadyWhen::Finished;
+    let mut supervisor = Supervisor::new(vec![
+        job,
+        spec("db", "sleep 600", &["job"]),
+        spec("api", "sleep 600", &["db"]),
+        spec("late", "sleep 600", &["missing"]),
+    ]);
+    tick_until(&mut supervisor, |supervisor| state(supervisor, 2) == &ServiceState::Running);
+    let first_id = process_id(&supervisor, 1);
+
+    supervisor.stop_all();
+    let api = supervisor.services()[2].id();
+    supervisor.restart(api, Instant::now());
+    let texts = tick_until(&mut supervisor, |supervisor| supervisor.takes_orders());
+    assert_eq!(texts, ["stopped", "stopped"]);
+    assert!(!supervisor.is_shutting_down());
+    assert_eq!(state(&supervisor, 0), &ServiceState::Exited);
+    for index in 1..4 {
+        assert_eq!(state(&supervisor, index), &ServiceState::Stopped);
+    }
+
+    supervisor.start_all(Instant::now());
+    tick_until(&mut supervisor, |supervisor| state(supervisor, 2) == &ServiceState::Running);
+    assert_eq!(state(&supervisor, 0), &ServiceState::Exited);
+    assert_ne!(process_id(&supervisor, 1), first_id);
+    assert_eq!(supervisor.services()[1].restart_count(), 1);
+    assert_eq!(supervisor.services()[0].restart_count(), 0);
+    supervisor.shut_down_and_wait();
+}
+
+#[cfg(feature = "gui")]
+#[test]
+fn stop_all_waits_for_dependents_before_their_dependency() {
+    let mut supervisor = Supervisor::new(vec![
+        spec("db", "sleep 600", &[]),
+        spec("api", "trap 'sleep 0.3; exit' TERM; echo up; while true; do sleep 0.05; done", &["db"]),
+    ]);
+    let mut texts = Vec::new();
+    while !texts.contains(&"up".to_string()) {
+        texts.extend(tick_until(&mut supervisor, |_| true));
+    }
+    supervisor.stop_all();
+    tick_until(&mut supervisor, |supervisor| matches!(state(supervisor, 1), ServiceState::Stopping(_)));
+    assert_eq!(state(&supervisor, 0), &ServiceState::Running);
+    tick_until(&mut supervisor, |supervisor| supervisor.takes_orders());
+    assert_eq!(state(&supervisor, 0), &ServiceState::Stopped);
+}

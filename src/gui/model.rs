@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::log_buffer::{LogBuffer, LogLine};
 use crate::session::{LogChoice, Notice, Session, format_uptime};
-use crate::supervisor::{Service, ServiceId, Tone};
+use crate::supervisor::{Service, ServiceId, ServiceState, Tone};
 
 #[cfg(test)]
 mod tests;
@@ -15,17 +15,36 @@ pub struct ServiceRow {
     pub name: String,
     pub state: &'static str,
     pub tone: Tone,
-    /// For example `:5432 · 3m 12s`.
-    pub details: String,
+    pub icon: StateIcon,
+    /// Why the service has failed.
+    pub problem: Option<String>,
+    pub port: Option<u16>,
+    pub uptime: Option<String>,
+    pub process_id: Option<u32>,
+    pub dependencies: Vec<String>,
+    pub restart_count: u32,
     /// Decides between a stop and a start button.
     pub is_active: bool,
+}
+
+/// Tells the states apart without their color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateIcon {
+    Running,
+    Busy,
+    Waiting,
+    Finished,
+    Failed,
+    Stopped,
 }
 
 pub struct Model {
     pub rows: Vec<ServiceRow>,
     pub lines: Vec<LogLine>,
     pub notice: Option<Notice>,
+    /// The program is about to end.
     pub is_stopping: bool,
+    takes_orders: bool,
     choice: LogChoice,
     query: String,
     /// While the user reads older lines, the log on the screen stands still.
@@ -48,6 +67,7 @@ impl Model {
             lines: Vec::new(),
             notice: None,
             is_stopping: false,
+            takes_orders: true,
             choice: LogChoice::All,
             query: String::new(),
             is_following: true,
@@ -61,6 +81,7 @@ impl Model {
         let mut has_changed = replace(&mut self.rows, rows);
         has_changed |= replace(&mut self.notice, session.notice().cloned());
         has_changed |= replace(&mut self.is_stopping, session.is_shutting_down());
+        has_changed |= replace(&mut self.takes_orders, session.takes_orders());
         if session.log(self.choice).is_none() {
             // A reload has removed the selected service.
             self.select(LogChoice::All);
@@ -85,6 +106,23 @@ impl Model {
         self.lines = log.lines().iter().filter(|line| matches_query(line, &query)).cloned().collect();
         self.shown = Some(latest);
         true
+    }
+
+    /// While everything stops, buttons would have no effect.
+    pub fn takes_orders(&self) -> bool {
+        self.takes_orders
+    }
+
+    pub fn can_start_all(&self) -> bool {
+        self.rows.iter().any(|row| matches!(row.icon, StateIcon::Stopped | StateIcon::Failed))
+    }
+
+    pub fn can_stop_all(&self) -> bool {
+        self.rows.iter().any(|row| row.is_active)
+    }
+
+    pub fn running_count(&self) -> usize {
+        self.rows.iter().filter(|row| row.tone == Tone::Good).count()
     }
 
     pub fn choice(&self) -> LogChoice {
@@ -163,15 +201,32 @@ fn matches_query(line: &LogLine, lowercase_query: &str) -> bool {
 }
 
 fn row(service: &Service, now: Instant) -> ServiceRow {
-    let port = service.port().map(|port| format!(":{port}"));
-    let uptime = service.uptime(now).map(format_uptime);
-    let details: Vec<String> = port.into_iter().chain(uptime).collect();
+    let state = service.state();
     ServiceRow {
         id: service.id(),
         name: service.name().to_string(),
-        state: service.state().label(),
-        tone: service.state().tone(),
-        details: details.join(" · "),
+        state: state.label(),
+        tone: state.tone(),
+        icon: state_icon(state),
+        problem: state.problem().map(str::to_string),
+        port: service.port(),
+        uptime: service.uptime(now).map(format_uptime),
+        process_id: service.process_id(),
+        dependencies: service.dependencies().to_vec(),
+        restart_count: service.restart_count(),
         is_active: service.is_active(),
+    }
+}
+
+fn state_icon(state: &ServiceState) -> StateIcon {
+    match state {
+        ServiceState::Running => StateIcon::Running,
+        ServiceState::Waiting => StateIcon::Waiting,
+        ServiceState::Starting { .. } | ServiceState::Stopping(_) | ServiceState::Retrying { .. } => {
+            StateIcon::Busy
+        }
+        ServiceState::Exited => StateIcon::Finished,
+        ServiceState::Failed(_) => StateIcon::Failed,
+        ServiceState::Stopped => StateIcon::Stopped,
     }
 }

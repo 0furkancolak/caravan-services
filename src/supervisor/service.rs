@@ -17,6 +17,8 @@ pub struct Service {
     pub(super) state: ServiceState,
     pub(super) process: Option<ServiceProcess>,
     pub(super) started_at: Option<Instant>,
+    #[cfg(feature = "gui")]
+    pub(super) start_count: u32,
     /// Present while the service is starting.
     pub(super) probe: Option<ReadinessProbe>,
     pub(super) backoff: Backoff,
@@ -97,6 +99,8 @@ impl Service {
             state: ServiceState::Waiting,
             process: None,
             started_at: None,
+            #[cfg(feature = "gui")]
+            start_count: 0,
             probe: None,
             backoff: Backoff::default(),
             announced_wait: Vec::new(),

@@ -21,6 +21,8 @@ mod reload;
 mod service;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "gui")]
+mod window_support;
 
 pub const TICK_INTERVAL: Duration = Duration::from_millis(50);
 /// A tick that returns at least this many entries probably left more in the queue.
@@ -39,6 +41,9 @@ pub struct Supervisor {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Running,
+    /// Stops everything, dependents first, and then waits for the user again.
+    #[cfg(feature = "gui")]
+    StoppingAll,
     ShuttingDown,
 }
 
@@ -92,7 +97,9 @@ impl Supervisor {
                 self.start_unblocked_services(now);
                 self.announce_waits();
             }
-            Phase::ShuttingDown => self.stop_services_without_dependents(now),
+            #[cfg(feature = "gui")]
+            Phase::StoppingAll if self.is_idle() => self.phase = Phase::Running,
+            _ => self.stop_services_without_dependents(now),
         }
         std::mem::take(&mut self.entries)
     }
@@ -135,9 +142,9 @@ impl Supervisor {
         self.services.iter().find(|service| service.id == id)
     }
 
-    /// The user cannot control a service that is on its way out.
+    /// The user cannot control a service while everything stops, or one that a reload has removed.
     fn controllable(&self, id: ServiceId) -> Option<usize> {
-        if self.phase == Phase::ShuttingDown {
+        if self.phase != Phase::Running {
             return None;
         }
         self.services.iter().position(|service| service.id == id && !service.is_removed)
@@ -146,6 +153,10 @@ impl Supervisor {
     /// Later ticks stop every service, dependents before their dependencies.
     pub fn begin_shutdown(&mut self) {
         self.phase = Phase::ShuttingDown;
+        self.cancel_starts();
+    }
+
+    fn cancel_starts(&mut self) {
         for service in &mut self.services {
             match &service.state {
                 ServiceState::Waiting => service.state = ServiceState::Stopped,
@@ -163,8 +174,8 @@ impl Supervisor {
     /// The first request stops the services politely, the second one kills them.
     pub fn stop_or_kill(&mut self, now: Instant) {
         match self.phase {
-            Phase::Running => self.begin_shutdown(),
             Phase::ShuttingDown => self.kill_all(now),
+            _ => self.begin_shutdown(),
         }
     }
 
@@ -175,6 +186,11 @@ impl Supervisor {
                 self.mark_stopping(index, AfterStop::StayStopped);
             }
         }
+    }
+
+    /// While everything stops, the services take no other orders.
+    pub fn takes_orders(&self) -> bool {
+        self.phase == Phase::Running
     }
 
     pub fn is_shutting_down(&self) -> bool {
@@ -277,7 +293,7 @@ impl Supervisor {
     fn fail(&mut self, index: usize, reason: String, now: Instant) {
         let phase = self.phase;
         let service = &mut self.services[index];
-        if phase == Phase::ShuttingDown || service.spec.restart == RestartPolicy::Never {
+        if phase != Phase::Running || service.spec.restart == RestartPolicy::Never {
             return self.enter_state(index, ServiceState::Failed(reason));
         }
         let uptime = service.uptime(now);
@@ -391,6 +407,10 @@ impl Supervisor {
         };
         service.process = Some(process);
         service.started_at = Some(now);
+        #[cfg(feature = "gui")]
+        {
+            service.start_count += 1;
+        }
         Ok(process_id)
     }
 
