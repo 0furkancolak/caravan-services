@@ -131,7 +131,9 @@ fn request_status(mut stream: TcpStream, endpoint: &HttpEndpoint) -> io::Result<
     stream.set_read_timeout(Some(RESPONSE_TIMEOUT))?;
     stream.set_write_timeout(Some(RESPONSE_TIMEOUT))?;
     let HttpEndpoint { authority, path, .. } = endpoint;
-    write!(stream, "GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n")?;
+    // One write: a server that answers after the first piece would reset the connection.
+    let request = format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes())?;
 
     let mut start = [0; STATUS_BYTES];
     stream.read_exact(&mut start)?;
