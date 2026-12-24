@@ -1,0 +1,17 @@
+[package]
+name = "dev-services"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Runs the services of a project together in one terminal"
+
+[dependencies]
+nix = { version = "0.32.0", features = ["signal"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+serde = { version = "1.0.230", features = ["derive"] }
+signal-hook = "0.4.6"
+toml = "1.2.3"
+
+[dev-dependencies]
+nix = { version = "0.32.0", features = ["fs", "poll", "term"] }
+tempfile = "3.27.0"
