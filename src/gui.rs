@@ -23,14 +23,16 @@ macro_rules! shortcut {
     };
 }
 
+mod icons;
 mod model;
+mod theme;
 mod window;
 
 const APP_NAME: &str = "caravan-services";
-const WINDOW_WIDTH: f32 = 1000.;
-const WINDOW_HEIGHT: f32 = 640.;
-const MIN_WIDTH: f32 = 420.;
-const MIN_HEIGHT: f32 = 320.;
+const WINDOW_WIDTH: f32 = 1200.;
+const WINDOW_HEIGHT: f32 = 760.;
+const MIN_WIDTH: f32 = 480.;
+const MIN_HEIGHT: f32 = 400.;
 /// Without a display server GPUI would run on with a window that nobody can see.
 const NO_DISPLAY: &str = "headless";
 const MISSING_DISPLAY: &str = "there is no display to open a window on";

@@ -12,7 +12,7 @@ Projenin servislerini birlikte çalıştırır.
 - `restart = "on-failure"`: restart with a growing delay and an upper limit, never a service that the user stopped.
 - Ready check by HTTP (`ready_http`) and one-off jobs that must finish first (`once`).
 - Read the config again without closing the program; a broken file leaves the old config in use.
-- A GPUI window behind the `gui` feature, opened with `--gui`: services with state, port and uptime, buttons to start, stop and restart, the log of one or all services, log search. It shares its logic with the terminal screen. Test that no process is left behind however the window closes.
+- A GPUI window behind the `gui` feature, opened with `--gui`: services with state, port and uptime, process id, dependencies and restart count, buttons to start, stop and restart one or all of them, the log of one or all services, log search. It looks like a modern desktop application, in light and dark, wide and narrow. It shares its logic with the terminal screen. Test that no process is left behind however the window closes.
 
 ## Done
 

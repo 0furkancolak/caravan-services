@@ -46,7 +46,11 @@ api | dev request 1
 
 ### Pencere
 
-![Pencerede servis listesi ve bütün servislerin logu](docs/ekran.png)
+![Açık temada bütün servislerin özeti ve çıktısı](docs/ekran.png)
+
+![Koyu temada seçili servis](docs/ekran-koyu.png)
+
+Solda servisler durumu, portu ve çalışma süresiyle listelenir. Sağda seçili servisin süreç numarası, bağımlılıkları, yeniden başlatma sayısı, düğmeleri ve aranabilir çıktısı bulunur. "Stop all" bütün servisleri kapanıştaki sırayla durdurur, "Start all" durmuş ve hatalı olanları başlatır. Dar pencerede liste üste alınır.
 
 Pencere isteğe bağlıdır, çünkü GPUI büyük bir bağımlılıktır. Güncel kararlı Rust (1.101 ile denendi) gerekir:
 
@@ -55,7 +59,7 @@ cargo install --path . --locked --features gui
 caravan-services --gui
 ```
 
-Linux'ta derlemek için `libxkbcommon-x11-dev`, `libwayland-dev` ve `libfontconfig-dev`, çalıştırmak için bir Vulkan sürücüsü (örneğin `mesa-vulkan-drivers`) gerekir. Açık veya koyu tema sistemden alınır.
+Linux'ta derlemek için `libxkbcommon-x11-dev`, `libwayland-dev` ve `libfontconfig-dev`, çalıştırmak için bir Vulkan sürücüsü (örneğin `mesa-vulkan-drivers`) gerekir. Tema sistemden alınır, araç çubuğundaki düğmeyle açık veya koyu seçilebilir. Bu seçim saklanmaz.
 
 | Tuş (macOS'ta `Ctrl` yerine `Cmd`) | İşlev |
 | --- | --- |
@@ -66,6 +70,8 @@ Linux'ta derlemek için `libxkbcommon-x11-dev`, `libwayland-dev` ve `libfontconf
 | `Ctrl-F` | Gösterilen logda arama, büyük küçük harf ayırmaz |
 | `Esc` | Aramayı temizler |
 | `Ctrl-Q` `Ctrl-W` | Servisleri kapatıp çıkar, ikinci basış beklemeden öldürür |
+
+Simgeler [Lucide](https://lucide.dev) projesindendir, lisansı `assets/icons/LICENSE` dosyasındadır.
 
 ## Yapılandırma
 
