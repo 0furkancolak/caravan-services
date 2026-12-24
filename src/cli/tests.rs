@@ -21,3 +21,10 @@ fn rejects_unknown_options_and_extra_paths() {
     assert_eq!(parse_words(&["--fast"]), Err("unknown option --fast".to_string()));
     assert!(parse_words(&["a.toml", "b.toml"]).is_err());
 }
+
+#[test]
+fn reads_the_window_option_but_not_together_with_plain() {
+    let expected = Command::Run { config_path: PathBuf::from(DEFAULT_CONFIG), screen: Screen::Window };
+    assert_eq!(parse_words(&["--gui"]), Ok(expected));
+    assert!(parse_words(&["--gui", "--plain"]).is_err());
+}

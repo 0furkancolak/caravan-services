@@ -1,6 +1,8 @@
 mod app;
 mod cli;
 mod config;
+#[cfg(feature = "gui")]
+mod gui;
 mod log_buffer;
 mod output;
 mod plain;

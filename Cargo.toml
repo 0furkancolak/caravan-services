@@ -5,7 +5,14 @@ edition = "2024"
 publish = false
 description = "Runs the services of a project together in one terminal"
 
+[features]
+# The window. Off by default, because GPUI is a large dependency.
+gui = ["dep:gpui", "dep:gpui_platform", "dep:gpui-component"]
+
 [dependencies]
+gpui = { version = "0.3.0", default-features = false, optional = true }
+gpui-component = { version = "1.1.0", optional = true }
+gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "x11", "wayland", "runtime_shaders"], optional = true }
 nix = { version = "0.32.0", features = ["poll", "signal"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 signal-hook = "0.4.6"
@@ -14,3 +21,7 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "std"
 [dev-dependencies]
 nix = { version = "0.32.0", features = ["fs", "term"] }
 tempfile = "3.27.0"
+
+# Only the tests of the window use it, to press the close button.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = "0.13"
