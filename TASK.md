@@ -1,4 +1,4 @@
-# dev-services
+# caravan-services
 
 Projenin servislerini birlikte çalıştırır.
 
