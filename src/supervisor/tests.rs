@@ -17,6 +17,10 @@ fn spec(name: &str, command: &str, depends_on: &[&str]) -> ServiceSpec {
         ready_timeout: Duration::from_secs(1),
         stop_timeout: Duration::from_secs(2),
         restart: RestartPolicy::Never,
+        groups: Vec::new(),
+        health_interval: None,
+        watch: Vec::new(),
+        url: None,
     }
 }
 
@@ -88,7 +92,11 @@ fn a_port_used_by_another_program_is_a_failure() {
     db.ready = ReadyWhen::Passes(ReadyCheck::Port(port));
     let mut supervisor = Supervisor::new(vec![db]);
     supervisor.tick(Instant::now());
-    assert_eq!(state(&supervisor, 0), &ServiceState::Failed(format!("port {port} is already in use")));
+    let problem = supervisor.failures().remove(0);
+    // The test itself holds the port.
+    let owner = format!("(process {})", std::process::id());
+    assert!(problem.contains(&format!("port {port} is already in use by ")), "{problem}");
+    assert!(problem.ends_with(&owner), "{problem}");
     assert!(supervisor.is_idle());
 }
 
@@ -413,4 +421,117 @@ fn stop_all_waits_for_dependents_before_their_dependency() {
     assert_eq!(state(&supervisor, 0), &ServiceState::Running);
     tick_until(&mut supervisor, |supervisor| supervisor.takes_orders());
     assert_eq!(state(&supervisor, 0), &ServiceState::Stopped);
+}
+
+/// Runs `db`, whose port the test itself opens, and returns it with the listener.
+fn service_with_health_check(restart: RestartPolicy) -> (Supervisor, TcpListener) {
+    let (listener, port) = listener_on_free_port();
+    drop(listener);
+    let mut db = spec("db", "sleep 600", &[]);
+    db.ready = ReadyWhen::Passes(ReadyCheck::Port(port));
+    db.ready_timeout = TEST_TIMEOUT;
+    db.health_interval = Some(Duration::from_millis(50));
+    db.restart = restart;
+    let mut supervisor = Supervisor::new(vec![db]);
+    supervisor.tick(Instant::now());
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+    tick_until(&mut supervisor, |supervisor| state(supervisor, 0) == &ServiceState::Running);
+    (supervisor, listener)
+}
+
+#[test]
+fn a_service_that_stops_answering_is_marked_until_it_answers_again() {
+    let (mut supervisor, listener) = service_with_health_check(RestartPolicy::Never);
+    let address = listener.local_addr().unwrap();
+    let first = process_id(&supervisor, 0);
+    drop(listener);
+    tick_until(&mut supervisor, |supervisor| state(supervisor, 0) == &ServiceState::Degraded);
+    let _listener = TcpListener::bind(address).unwrap();
+    let texts = tick_until(&mut supervisor, |supervisor| state(supervisor, 0) == &ServiceState::Running);
+    assert!(texts.contains(&"healthy again".to_string()), "{texts:?}");
+    assert_eq!(process_id(&supervisor, 0), first);
+    supervisor.shut_down_and_wait();
+}
+
+#[test]
+fn a_service_that_stops_answering_restarts_if_it_may() {
+    let (mut supervisor, listener) = service_with_health_check(RestartPolicy::OnFailure);
+    drop(listener);
+    let is_retrying = |supervisor: &Supervisor| matches!(state(supervisor, 0), ServiceState::Retrying { .. });
+    let texts = tick_until(&mut supervisor, is_retrying);
+    assert!(texts.iter().any(|text| text.contains("no longer answers")), "{texts:?}");
+    assert_eq!(process_id(&supervisor, 0), None);
+    supervisor.shut_down_and_wait();
+}
+
+#[test]
+fn a_changed_file_restarts_the_service_but_not_when_it_was_stopped() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("main.py");
+    std::fs::write(&file, "one").unwrap();
+    let mut service = spec("a", "sleep 600", &[]);
+    service.watch = vec![directory.path().to_path_buf()];
+    let mut supervisor = Supervisor::new(vec![service]);
+    supervisor.tick(Instant::now());
+    let first = process_id(&supervisor, 0);
+    // The watcher may still be taking its first look, so the file changes until it is noticed.
+    let mut size = 1;
+    while process_id(&supervisor, 0) == first {
+        size += 1;
+        std::fs::write(&file, "x".repeat(size)).unwrap();
+        let until = Instant::now() + Duration::from_millis(1300);
+        tick_until(&mut supervisor, |_| Instant::now() > until);
+        assert!(size < 10, "no change was noticed");
+    }
+
+    supervisor.stop(ServiceId(0), Instant::now());
+    tick_until(&mut supervisor, |supervisor| state(supervisor, 0) == &ServiceState::Stopped);
+    std::fs::write(&file, "a last change").unwrap();
+    let until = Instant::now() + Duration::from_millis(1500);
+    tick_until(&mut supervisor, |_| Instant::now() > until);
+    assert_eq!(state(&supervisor, 0), &ServiceState::Stopped);
+}
+
+#[test]
+fn a_restart_with_dependents_goes_through_the_order_of_a_shutdown() {
+    let slow_to_stop = "trap 'sleep 0.3; exit 0' TERM; sleep 600 & wait";
+    let mut supervisor = Supervisor::new(vec![
+        spec("other", "sleep 600", &[]),
+        spec("db", "sleep 600", &[]),
+        spec("api", "sleep 600", &["db"]),
+        spec("jobs", slow_to_stop, &["db"]),
+        spec("web", "sleep 600", &["api"]),
+    ]);
+    supervisor.tick(Instant::now());
+    supervisor.tick(Instant::now());
+    supervisor.tick(Instant::now());
+    let first: Vec<_> = (0..5).map(|index| process_id(&supervisor, index)).collect();
+    assert!(first.iter().all(Option::is_some));
+
+    supervisor.restart_with_dependents(ServiceId(1), Instant::now());
+    assert_eq!(state(&supervisor, 1), &ServiceState::Running, "db waits for its dependents");
+    assert_eq!(state(&supervisor, 4), &ServiceState::Stopping(AfterStop::Restart));
+    let entries = {
+        let started = Instant::now();
+        let mut entries: Vec<(String, String)> = Vec::new();
+        while entries.iter().filter(|(_, text)| text.starts_with("started")).count() < 4 {
+            assert!(started.elapsed() < TEST_TIMEOUT, "{entries:?}");
+            let new = supervisor.tick(Instant::now());
+            entries.extend(new.into_iter().map(|entry| (entry.name.to_string(), entry.text)));
+            thread::sleep(Duration::from_millis(5));
+        }
+        entries
+    };
+    let position = |name: &str, text: &str| {
+        entries.iter().position(|(entry, note)| entry == name && note.starts_with(text)).unwrap()
+    };
+    assert!(position("db", "restarting") > position("jobs", "restarting"));
+    for dependent in ["api", "jobs", "web"] {
+        assert!(position("db", "started") < position(dependent, "started"), "{entries:?}");
+    }
+    let second: Vec<_> = (0..5).map(|index| process_id(&supervisor, index)).collect();
+    assert_eq!(second[0], first[0], "other does not depend on db");
+    assert!((1..5).all(|index| second[index] != first[index] && second[index].is_some()));
+    supervisor.shut_down_and_wait();
+    assert!(supervisor.is_idle());
 }

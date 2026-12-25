@@ -3,7 +3,6 @@
 use std::time::Instant;
 
 use super::{Phase, Service, ServiceId, ServiceState, Supervisor};
-use crate::process::ServiceProcess;
 
 impl Supervisor {
     /// Starts what has been stopped or has failed. Finished services stay finished.
@@ -26,10 +25,6 @@ impl Supervisor {
 }
 
 impl Service {
-    pub fn process_id(&self) -> Option<u32> {
-        self.process.as_ref().map(ServiceProcess::id)
-    }
-
     pub fn dependencies(&self) -> &[String] {
         &self.spec.depends_on
     }

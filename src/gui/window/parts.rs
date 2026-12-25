@@ -42,6 +42,7 @@ pub fn state_icon(row: &ServiceRow) -> AppIcon {
         StateIcon::Waiting => AppIcon::Waiting,
         StateIcon::Finished => AppIcon::Finished,
         StateIcon::Failed => AppIcon::Failed,
+        StateIcon::Degraded => AppIcon::Warning,
         StateIcon::Stopped => AppIcon::Stopped,
     }
 }

@@ -10,13 +10,16 @@ use super::{App, LogScope};
 use crate::log_buffer::LogLine;
 use crate::session::{NoticeKind, Session, format_uptime};
 use crate::supervisor::{LogSource, Service, ServiceId, Tone};
+use crate::usage::UsageHistory;
 
 /// Quitting comes first, so it stays visible when the line is cut.
-const SERVICE_KEYS: &str = " q quit  r restart  s stop/start  R reload  ↑/↓ select";
-const LOG_KEYS: &str = " a all logs  PgUp/PgDn/←/→/End scroll";
+const SERVICE_KEYS: &str =
+    " q quit  r restart  D with dependents  s stop/start  o open  R reload  ↑/↓ select";
+const LOG_KEYS: &str = " a all logs  h history  PgUp/PgDn/←/→/End scroll";
 const KEYS_WHILE_STOPPING: &str = " q again to kill now  Stopping the services...";
 const SCROLLED: &str = "(scrolled) ";
 const ALL_SERVICES: &str = "all services";
+const HISTORY: &str = "history";
 const BORDERS: usize = 2;
 const TITLE_SPACES: usize = 2;
 /// Fits the longest label of a state and a space.
@@ -104,10 +107,6 @@ fn draw_services(frame: &mut Frame, area: Rect, services: &[Service], selected: 
 fn draw_log(frame: &mut Frame, area: Rect, session: &Session, app: &mut App) {
     let choice = app.log_choice();
     let Some(log) = session.log(choice) else { return };
-    let service = match app.scope {
-        LogScope::Selected => session.service(app.selected),
-        LogScope::All => None,
-    };
     let view = app.views.entry(choice).or_default();
     let inner = Block::bordered().inner(area);
     view.set_height(inner.height.into());
@@ -117,17 +116,24 @@ fn draw_log(frame: &mut Frame, area: Rect, session: &Session, app: &mut App) {
 
     let marker = if view.is_scrolled() { SCROLLED } else { "" };
     let title_width = usize::from(inner.width).saturating_sub(marker.len() + TITLE_SPACES);
-    let title = format!(" {} {marker}", log_title(service, title_width));
+    let title = format!(" {} {marker}", log_title(session, app.scope, app.selected, title_width));
     let text = Paragraph::new(lines).block(Block::bordered().title(title)).scroll((0, view.column()));
     frame.render_widget(text, area);
 }
 
-/// The port and the uptime are left out when there is no room for them.
-fn log_title(service: Option<&Service>, width: usize) -> String {
-    let Some(service) = service else { return shorten(ALL_SERVICES, width) };
+/// Everything but the name is left out when there is no room for it.
+fn log_title(session: &Session, scope: LogScope, selected: ServiceId, width: usize) -> String {
+    let service = match scope {
+        LogScope::Selected => session.service(selected),
+        LogScope::All => return shorten(ALL_SERVICES, width),
+        LogScope::History => return shorten(HISTORY, width),
+    };
+    let Some(service) = service else { return String::new() };
     let port = service.port().map(|port| format!("  port {port}")).unwrap_or_default();
     let uptime = service.uptime(Instant::now()).map(|uptime| format!("  up {}", format_uptime(uptime)));
-    let full = format!("{}{port}{}", service.name(), uptime.unwrap_or_default());
+    let usage = session.usage(selected).and_then(UsageHistory::latest);
+    let usage = usage.map(|usage| format!("  {}", usage.describe())).unwrap_or_default();
+    let full = format!("{}{port}{}{usage}", service.name(), uptime.unwrap_or_default());
     if full.len() <= width { full } else { shorten(service.name(), width) }
 }
 
@@ -135,6 +141,7 @@ fn styled_line(line: &LogLine, scope: LogScope) -> Line<'_> {
     let service = match scope {
         LogScope::Selected => String::new(),
         LogScope::All => format!("{} | ", line.service),
+        LogScope::History => format!("{:>7} ago  {} ", format_uptime(line.at.elapsed()), line.service),
     };
     match line.source {
         LogSource::Service => Line::from(vec![Span::raw(service), Span::raw(&*line.text)]),

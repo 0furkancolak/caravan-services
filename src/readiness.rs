@@ -4,6 +4,7 @@ use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::Duration;
 
@@ -13,6 +14,8 @@ mod tests;
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(100);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 const CHECK_INTERVAL: Duration = Duration::from_millis(200);
+/// One slow answer is no reason to call a service unhealthy.
+const FAILURES_IN_A_ROW: u32 = 3;
 
 /// Some development servers listen only on the IPv6 loopback address, so both are tried.
 const LOOPBACKS: [IpAddr; 2] = [IpAddr::V4(Ipv4Addr::LOCALHOST), IpAddr::V6(Ipv6Addr::LOCALHOST)];
@@ -57,6 +60,14 @@ impl HttpEndpoint {
         let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
         Some(Self { authority: authority.to_string(), port, path })
     }
+
+    pub fn url(&self) -> String {
+        format!("{HTTP_SCHEME}{}{}", self.authority, self.path)
+    }
+
+    pub fn start_page(&self) -> String {
+        format!("{HTTP_SCHEME}{}/", self.authority)
+    }
 }
 
 impl ReadyCheck {
@@ -70,7 +81,7 @@ impl ReadyCheck {
     pub fn describe(&self) -> String {
         match self {
             Self::Port(port) => format!("port {port}"),
-            Self::Http(endpoint) => format!("{HTTP_SCHEME}{}{}", endpoint.authority, endpoint.path),
+            Self::Http(endpoint) => endpoint.url(),
         }
     }
 
@@ -113,6 +124,32 @@ impl ReadinessProbe {
 impl Drop for ReadinessProbe {
     fn drop(&mut self) {
         self.is_cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Repeats the check of a service that has become ready. Dropping the monitor ends it.
+pub struct HealthMonitor {
+    is_failing: Arc<AtomicBool>,
+    _alive: SyncSender<()>,
+}
+
+impl HealthMonitor {
+    pub fn start(check: ReadyCheck, interval: Duration) -> io::Result<Self> {
+        let is_failing = Arc::new(AtomicBool::new(false));
+        let (alive, is_dropped) = sync_channel(0);
+        let result = Arc::clone(&is_failing);
+        thread::Builder::new().name("health".to_string()).spawn(move || {
+            let mut failures = 0;
+            while is_dropped.recv_timeout(interval) == Err(RecvTimeoutError::Timeout) {
+                failures = if check.passes() { 0 } else { failures + 1 };
+                result.store(failures >= FAILURES_IN_A_ROW, Ordering::Relaxed);
+            }
+        })?;
+        Ok(Self { is_failing, _alive: alive })
+    }
+
+    pub fn is_failing(&self) -> bool {
+        self.is_failing.load(Ordering::Relaxed)
     }
 }
 

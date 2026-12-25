@@ -1,11 +1,15 @@
 mod app;
+mod browser;
+mod check;
 mod cli;
 mod config;
 #[cfg(feature = "gui")]
 mod gui;
 mod log_buffer;
+mod log_files;
 mod output;
 mod plain;
+mod port_owner;
 mod process;
 mod readiness;
 mod session;
@@ -13,6 +17,8 @@ mod signals;
 mod start_order;
 mod supervisor;
 mod tui;
+mod usage;
+mod watcher;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -31,16 +37,29 @@ fn main() -> ExitCode {
             println!("caravan-services {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Ok(Command::Run { config_path, screen }) => match app::run(&config_path, screen) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(message) => {
-                report(&message);
-                ExitCode::FAILURE
-            }
-        },
+        Ok(Command::Run(options)) => exit_code(app::run(options)),
+        Ok(Command::Check { config_path, selection }) => print(check::check(&config_path, selection)),
+        Ok(Command::Init { config_path }) => print(check::init(&config_path)),
         Err(message) => {
             report(&format!("{message}\n\n{}", cli::USAGE));
             ExitCode::from(EXIT_USAGE)
+        }
+    }
+}
+
+fn print(result: Result<String, String>) -> ExitCode {
+    // Unlike `println!` this does not panic when nobody reads the output any more.
+    exit_code(result.map(|text| {
+        let _ = writeln!(std::io::stdout(), "{text}");
+    }))
+}
+
+fn exit_code(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            report(&message);
+            ExitCode::FAILURE
         }
     }
 }

@@ -120,6 +120,22 @@ fn restarts_the_selected_service_and_quits_cleanly() {
     assert_all_gone(&db_ids);
 }
 
+#[test]
+fn a_restart_with_dependents_leaves_no_process_behind() {
+    let project = Project::new(CONFIG);
+    let mut screen = Screen::open(&project);
+    let mut first = project.wait_for_ids("db-ids", 1);
+    first.extend(project.wait_for_ids("web-ids", 1));
+
+    screen.press(b"D");
+    let mut all = project.wait_for_ids("db-ids", 2);
+    all.extend(project.wait_for_ids("web-ids", 2));
+    assert_all_gone(&first);
+    screen.press(b"q");
+    assert!(wait_for_exit(&mut screen.child).success());
+    assert_all_gone(&all);
+}
+
 fn assert_stops_everything(stop: impl FnOnce(&mut Screen)) {
     let project = Project::new(CONFIG);
     let mut screen = Screen::open(&project);

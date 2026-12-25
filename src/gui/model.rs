@@ -35,6 +35,7 @@ pub enum StateIcon {
     Waiting,
     Finished,
     Failed,
+    Degraded,
     Stopped,
 }
 
@@ -227,6 +228,7 @@ fn state_icon(state: &ServiceState) -> StateIcon {
         }
         ServiceState::Exited => StateIcon::Finished,
         ServiceState::Failed(_) => StateIcon::Failed,
+        ServiceState::Degraded => StateIcon::Degraded,
         ServiceState::Stopped => StateIcon::Stopped,
     }
 }

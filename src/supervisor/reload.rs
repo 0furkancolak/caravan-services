@@ -60,6 +60,8 @@ fn change_service(service: &mut Service, spec: ServiceSpec, now: Instant) {
         && matches!(service.state, ServiceState::Stopped | ServiceState::Stopping(AfterStop::StayStopped));
     service.is_removed = false;
     service.spec = spec;
+    service.watcher = None;
+    service.waits_for_dependents = false;
     service.backoff = Default::default();
     if stopped_by_user {
         return;

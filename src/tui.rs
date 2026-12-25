@@ -9,7 +9,7 @@ use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::session::{LogChoice, Session};
-use crate::signals::StopSignals;
+use crate::signals::Signals;
 use crate::supervisor::{Service, ServiceId, TICK_INTERVAL};
 use input::Input;
 use log_view::LogView;
@@ -30,6 +30,7 @@ struct App {
 enum LogScope {
     Selected,
     All,
+    History,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,9 +38,12 @@ enum Action {
     SelectPrevious,
     SelectNext,
     Restart,
+    RestartWithDependents,
     StopOrStart,
     Reload,
-    SwitchLog,
+    ShowAll,
+    ShowHistory,
+    OpenInBrowser,
     ScrollUp,
     ScrollDown,
     ScrollLeft,
@@ -48,7 +52,7 @@ enum Action {
     Quit,
 }
 
-pub fn run(session: &mut Session, signals: &StopSignals) -> io::Result<()> {
+pub fn run(session: &mut Session, signals: &Signals) -> io::Result<()> {
     let mut terminal = match ratatui::try_init() {
         // Dropping a terminal whose window is closed panics twice and aborts the program,
         // which would leave the services running. The cursor is restored below instead.
@@ -63,7 +67,7 @@ pub fn run(session: &mut Session, signals: &StopSignals) -> io::Result<()> {
     result.and(cursor).and(ratatui::try_restore())
 }
 
-fn run_loop(terminal: &mut DefaultTerminal, session: &mut Session, signals: &StopSignals) -> io::Result<()> {
+fn run_loop(terminal: &mut DefaultTerminal, session: &mut Session, signals: &Signals) -> io::Result<()> {
     let input = Input::start()?;
     let mut app = App::new(session);
     loop {
@@ -78,8 +82,11 @@ fn run_loop(terminal: &mut DefaultTerminal, session: &mut Session, signals: &Sto
         {
             app.apply(action, session, Instant::now());
         }
-        if signals.take() {
+        if signals.take_stop() {
             session.stop_or_kill(Instant::now());
+        }
+        if signals.take_reload() {
+            session.reload(Instant::now());
         }
     }
 }
@@ -94,7 +101,10 @@ fn action_for(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('r') => Some(Action::Restart),
         KeyCode::Char('s') => Some(Action::StopOrStart),
         KeyCode::Char('R') => Some(Action::Reload),
-        KeyCode::Char('a') => Some(Action::SwitchLog),
+        KeyCode::Char('D') => Some(Action::RestartWithDependents),
+        KeyCode::Char('a') => Some(Action::ShowAll),
+        KeyCode::Char('h') => Some(Action::ShowHistory),
+        KeyCode::Char('o') => Some(Action::OpenInBrowser),
         KeyCode::Up | KeyCode::Char('k') => Some(Action::SelectPrevious),
         KeyCode::Down | KeyCode::Char('j') => Some(Action::SelectNext),
         KeyCode::PageUp => Some(Action::ScrollUp),
@@ -117,6 +127,7 @@ impl App {
         match self.scope {
             LogScope::Selected => LogChoice::Service(self.selected),
             LogScope::All => LogChoice::All,
+            LogScope::History => LogChoice::History,
         }
     }
 
@@ -138,7 +149,10 @@ impl App {
             Action::Restart => session.restart(self.selected, now),
             Action::StopOrStart => session.toggle(self.selected, now),
             Action::Reload => session.reload(now),
-            Action::SwitchLog => self.switch_log(),
+            Action::RestartWithDependents => session.restart_with_dependents(self.selected, now),
+            Action::OpenInBrowser => session.open_in_browser(self.selected),
+            Action::ShowAll => self.toggle_scope(LogScope::All),
+            Action::ShowHistory => self.toggle_scope(LogScope::History),
             Action::Quit => session.stop_or_kill(now),
             _ => self.scroll(action, session),
         }
@@ -152,11 +166,9 @@ impl App {
         }
     }
 
-    fn switch_log(&mut self) {
-        self.scope = match self.scope {
-            LogScope::Selected => LogScope::All,
-            LogScope::All => LogScope::Selected,
-        };
+    /// The second press of the same key goes back to the selected service.
+    fn toggle_scope(&mut self, scope: LogScope) {
+        self.scope = if self.scope == scope { LogScope::Selected } else { scope };
     }
 
     fn scroll(&mut self, action: Action, session: &Session) {

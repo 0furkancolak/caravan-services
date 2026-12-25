@@ -11,7 +11,11 @@ use crate::readiness::{HttpEndpoint, ReadyCheck};
 use crate::start_order::{Dependencies, start_order};
 use document::{Field, Fields, error_at_line, parse_document};
 
+pub use selection::Selection;
+
 mod document;
+mod env_file;
+mod selection;
 #[cfg(test)]
 mod tests;
 
@@ -33,6 +37,11 @@ const STOP_TIMEOUT: &str = "stop_timeout_secs";
 const READY_HTTP: &str = "ready_http";
 const ONCE: &str = "once";
 const RESTART: &str = "restart";
+const ENV_FILE: &str = "env_file";
+const GROUPS: &str = "groups";
+const HEALTH_INTERVAL: &str = "health_interval_secs";
+const WATCH: &str = "watch";
+const URL: &str = "url";
 const SERVICE_FIELDS: &[&str] = &[
     COMMAND,
     DIRECTORY,
@@ -44,6 +53,11 @@ const SERVICE_FIELDS: &[&str] = &[
     STOP_TIMEOUT,
     ONCE,
     RESTART,
+    ENV_FILE,
+    GROUPS,
+    HEALTH_INTERVAL,
+    WATCH,
+    URL,
 ];
 const RESTART_NEVER: &str = "never";
 const RESTART_ON_FAILURE: &str = "on-failure";
@@ -60,6 +74,13 @@ pub struct ServiceSpec {
     pub ready_timeout: Duration,
     pub stop_timeout: Duration,
     pub restart: RestartPolicy,
+    pub groups: Vec<String>,
+    /// How often the ready check is repeated once it has passed.
+    pub health_interval: Option<Duration>,
+    /// A change in these files or directories restarts the service.
+    pub watch: Vec<PathBuf>,
+    /// The page to open in a browser.
+    pub url: Option<String>,
 }
 
 /// When the services that depend on this one may start.
@@ -96,6 +117,7 @@ pub struct Config {
 pub struct ConfigSource {
     path: PathBuf,
     text: String,
+    selection: Selection,
 }
 
 impl ConfigSource {
@@ -105,21 +127,21 @@ impl ConfigSource {
 
     /// The error leaves out the path, which the user already knows by now.
     pub fn reload(&self) -> Result<Config, String> {
-        read_config(&self.path)
+        read_config(&self.path, self.selection.clone())
     }
 }
 
 /// Reads and validates the file.
-pub fn load(path: &Path) -> Result<Config, String> {
-    read_config(path).map_err(|problem| format!("{}: {problem}", path.display()))
+pub fn load(path: &Path, selection: Selection) -> Result<Config, String> {
+    read_config(path, selection).map_err(|problem| format!("{}: {problem}", path.display()))
 }
 
-fn read_config(path: &Path) -> Result<Config, String> {
+fn read_config(path: &Path, selection: Selection) -> Result<Config, String> {
     let text = read_limited(path)?;
     let absolute = std::path::absolute(path).map_err(|error| error.to_string())?;
     let base_directory = absolute.parent().unwrap_or(Path::new("/"));
-    let services = parse(&text, base_directory)?;
-    Ok(Config { services, source: ConfigSource { path: path.to_path_buf(), text } })
+    let services = selection.apply(parse(&text, base_directory)?)?;
+    Ok(Config { services, source: ConfigSource { path: path.to_path_buf(), text, selection } })
 }
 
 fn read_limited(path: &Path) -> Result<String, String> {
@@ -160,24 +182,34 @@ fn parse(text: &str, base_directory: &Path) -> Result<Vec<ServiceSpec>, String> 
 }
 
 fn validate_name(name: &str) -> Result<(), String> {
-    let is_allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
-    if name.is_empty() || name.len() > MAX_NAME_CHARS || !name.chars().all(is_allowed) {
+    if !is_valid_name(name) {
         return Err(format!("a service name must be 1 to {MAX_NAME_CHARS} letters, digits, '-', '_' or '.'"));
     }
     Ok(())
 }
 
+fn is_valid_name(name: &str) -> bool {
+    let is_allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    !name.is_empty() && name.len() <= MAX_NAME_CHARS && name.chars().all(is_allowed)
+}
+
 fn read_service(name: &str, fields: &Fields, base_directory: &Path) -> Result<ServiceSpec, String> {
+    let directory = read_directory(fields, base_directory)?;
+    let ready = read_ready_when(fields)?;
     Ok(ServiceSpec {
         name: name.to_string(),
         command: read_command(fields)?,
-        directory: read_directory(fields, base_directory)?,
-        environment: fields.get(ENVIRONMENT).map(read_environment).transpose()?.unwrap_or_default(),
+        environment: read_whole_environment(fields, base_directory)?,
         depends_on: read_dependencies(fields)?.into_iter().map(str::to_string).collect(),
-        ready: read_ready_when(fields)?,
         ready_timeout: read_timeout(fields, READY_TIMEOUT, DEFAULT_READY_TIMEOUT)?,
         stop_timeout: read_timeout(fields, STOP_TIMEOUT, DEFAULT_STOP_TIMEOUT)?,
         restart: fields.get(RESTART).map_or(Ok(RestartPolicy::Never), read_restart_policy)?,
+        groups: read_groups(fields)?,
+        health_interval: read_health_interval(fields, &ready)?,
+        watch: read_watch(fields, &directory)?,
+        url: read_url(fields, &ready)?,
+        directory,
+        ready,
     })
 }
 
@@ -222,6 +254,46 @@ fn read_ready_when(fields: &Fields) -> Result<ReadyWhen, String> {
     }
 }
 
+fn read_groups(fields: &Fields) -> Result<Vec<String>, String> {
+    let Some(field) = fields.get(GROUPS) else { return Ok(Vec::new()) };
+    let names = field.strings()?;
+    if !names.iter().all(|name| is_valid_name(name)) {
+        return Err(field.error("has a name that is not valid"));
+    }
+    Ok(names.into_iter().map(str::to_string).collect())
+}
+
+fn read_health_interval(fields: &Fields, ready: &ReadyWhen) -> Result<Option<Duration>, String> {
+    let Some(field) = fields.get(HEALTH_INTERVAL) else { return Ok(None) };
+    if !matches!(ready, ReadyWhen::Passes(_)) {
+        return Err(field.error("needs ready_port or ready_http, which it repeats"));
+    }
+    field.integer(TIMEOUT_SECS).map(|seconds| Some(Duration::from_secs(seconds)))
+}
+
+fn read_watch(fields: &Fields, directory: &Path) -> Result<Vec<PathBuf>, String> {
+    let Some(field) = fields.get(WATCH) else { return Ok(Vec::new()) };
+    let paths: Vec<PathBuf> = field.strings()?.into_iter().map(|path| directory.join(path)).collect();
+    if !paths.iter().all(|path| path.exists()) {
+        return Err(field.error("names a file or directory that does not exist"));
+    }
+    Ok(paths)
+}
+
+/// Without a field of its own, the start page of the server that the ready check asks.
+fn read_url(fields: &Fields, ready: &ReadyWhen) -> Result<Option<String>, String> {
+    let Some(field) = fields.get(URL) else {
+        return Ok(match ready {
+            ReadyWhen::Passes(ReadyCheck::Http(endpoint)) => Some(endpoint.start_page()),
+            _ => None,
+        });
+    };
+    let endpoint = HttpEndpoint::parse(field.string()?);
+    endpoint
+        .map(|endpoint| Some(endpoint.url()))
+        .ok_or_else(|| field.error("must be an http:// address on localhost"))
+}
+
 fn read_restart_policy(field: &Field) -> Result<RestartPolicy, String> {
     match field.string()? {
         RESTART_NEVER => Ok(RestartPolicy::Never),
@@ -240,6 +312,24 @@ fn read_timeout(fields: &Fields, name: &str, default: Duration) -> Result<Durati
         Some(field) => field.integer(TIMEOUT_SECS).map(Duration::from_secs),
         None => Ok(default),
     }
+}
+
+/// A value in the config file wins over the same name in the environment file.
+fn read_whole_environment(
+    fields: &Fields,
+    base_directory: &Path,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut environment = BTreeMap::new();
+    if let Some(field) = fields.get(ENV_FILE) {
+        let text = read_limited(&base_directory.join(field.string()?))
+            .map_err(|problem| field.error(&format!("cannot be read: {problem}")))?;
+        environment =
+            env_file::parse(&text).map_err(|problem| field.error(&format!("is not valid: {problem}")))?;
+    }
+    if let Some(field) = fields.get(ENVIRONMENT) {
+        environment.extend(read_environment(field)?);
+    }
+    Ok(environment)
 }
 
 fn read_environment(field: &Field) -> Result<BTreeMap<String, String>, String> {

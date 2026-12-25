@@ -17,7 +17,9 @@ impl Setup {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("services.toml");
         std::fs::write(&path, config_text).unwrap();
-        let session = Session::new(config::load(&path).unwrap_or_else(|error| panic!("{error}")));
+        let session = Session::new(
+            config::load(&path, config::Selection::default()).unwrap_or_else(|error| panic!("{error}")),
+        );
         Self { directory, session }
     }
 

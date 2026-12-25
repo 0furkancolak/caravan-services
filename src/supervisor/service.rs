@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 use super::backoff::Backoff;
 use crate::config::{ReadyWhen, ServiceSpec};
 use crate::process::ServiceProcess;
-use crate::readiness::ReadinessProbe;
+use crate::readiness::{HealthMonitor, ReadinessProbe};
+use crate::watcher::Watcher;
 
 /// Stays the same for the whole run, also when a reload changes the order of the services.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -21,7 +22,12 @@ pub struct Service {
     pub(super) start_count: u32,
     /// Present while the service is starting.
     pub(super) probe: Option<ReadinessProbe>,
+    /// Present while the service is ready, if its check is to be repeated.
+    pub(super) health: Option<HealthMonitor>,
+    pub(super) watcher: Option<Watcher>,
     pub(super) backoff: Backoff,
+    /// Restarts as soon as the services that depend on it have stopped.
+    pub(super) waits_for_dependents: bool,
     /// The dependencies last named in the log, to write them only when they change.
     pub(super) announced_wait: Vec<String>,
     /// No longer in the config file. It disappears as soon as its process has ended.
@@ -37,6 +43,8 @@ pub enum ServiceState {
         deadline: Instant,
     },
     Running,
+    /// Runs, but no longer passes its check.
+    Degraded,
     Stopping(AfterStop),
     Exited,
     /// Failed, and starts again by itself at the given time.
@@ -71,6 +79,7 @@ impl ServiceState {
             Self::Waiting => "waiting",
             Self::Starting { .. } => "starting",
             Self::Running => "running",
+            Self::Degraded => "degraded",
             Self::Stopping(_) => "stopping",
             Self::Exited => "exited",
             Self::Retrying { .. } => "retrying",
@@ -84,7 +93,7 @@ impl ServiceState {
             Self::Running => Tone::Good,
             Self::Starting { .. } | Self::Stopping(_) | Self::Retrying { .. } => Tone::Busy,
             Self::Exited => Tone::Done,
-            Self::Failed(_) => Tone::Bad,
+            Self::Failed(_) | Self::Degraded => Tone::Bad,
             Self::Waiting | Self::Stopped => Tone::Quiet,
         }
     }
@@ -102,6 +111,9 @@ impl Service {
             #[cfg(feature = "gui")]
             start_count: 0,
             probe: None,
+            health: None,
+            watcher: None,
+            waits_for_dependents: false,
             backoff: Backoff::default(),
             announced_wait: Vec::new(),
             is_removed: false,
@@ -124,7 +136,7 @@ impl Service {
     pub fn is_active(&self) -> bool {
         match self.state {
             ServiceState::Waiting | ServiceState::Retrying { .. } => true,
-            ServiceState::Starting { .. } | ServiceState::Running => true,
+            ServiceState::Starting { .. } | ServiceState::Running | ServiceState::Degraded => true,
             ServiceState::Stopping(AfterStop::Restart) => true,
             ServiceState::Stopping(_) => false,
             ServiceState::Exited | ServiceState::Failed(_) | ServiceState::Stopped => false,
@@ -146,6 +158,15 @@ impl Service {
         self.started_at.map(|started_at| now.saturating_duration_since(started_at))
     }
 
+    /// Also the id of the process group.
+    pub fn process_id(&self) -> Option<u32> {
+        self.process.as_ref().map(ServiceProcess::id)
+    }
+
+    pub fn url(&self) -> Option<&str> {
+        self.spec.url.as_deref()
+    }
+
     pub fn port(&self) -> Option<u16> {
         self.spec.port()
     }
@@ -160,6 +181,9 @@ impl Service {
     /// A service without a ready check that ended successfully also counts, so that
     /// a quick preparation step does not hold back the services after it.
     pub(super) fn satisfies_dependents(&self) -> bool {
+        if self.waits_for_dependents {
+            return false;
+        }
         match (&self.state, &self.spec.ready) {
             (ServiceState::Running, ReadyWhen::Finished) => false,
             (ServiceState::Running, _) => !self.is_ending(),

@@ -17,6 +17,10 @@ fn spec(command: &str) -> ServiceSpec {
         ready_timeout: Duration::from_secs(5),
         stop_timeout: Duration::from_millis(300),
         restart: RestartPolicy::Never,
+        groups: Vec::new(),
+        health_interval: None,
+        watch: Vec::new(),
+        url: None,
     }
 }
 

@@ -12,7 +12,7 @@ use gpui::{
 use gpui_component::Root;
 
 use crate::session::Session;
-use crate::signals::StopSignals;
+use crate::signals::Signals;
 use crate::supervisor::TICK_INTERVAL;
 use window::{CloseWindow, MainWindow, Quit};
 
@@ -63,7 +63,7 @@ impl Drop for StopOnDrop {
 }
 
 /// Returns the failures of the services once the window is closed.
-pub fn run(session: Session, signals: StopSignals) -> Result<Vec<String>, String> {
+pub fn run(session: Session, signals: Signals) -> Result<Vec<String>, String> {
     let session = SharedSession(Arc::new(Mutex::new(session)));
     let stop_on_drop = StopOnDrop(session.clone());
     let problem = Arc::new(Mutex::new(None));
@@ -111,7 +111,7 @@ fn prepare(cx: &mut App, session: &SharedSession) {
     .detach();
 }
 
-fn open_window(cx: &mut App, session: SharedSession, signals: StopSignals, problem: Problem) {
+fn open_window(cx: &mut App, session: SharedSession, signals: Signals, problem: Problem) {
     let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -143,11 +143,14 @@ fn stop_with(cx: &mut App, problem: &Problem, text: String) {
 }
 
 /// Runs the services until they have all stopped. The window notices that and closes.
-fn start_worker(session: SharedSession, signals: StopSignals) -> std::io::Result<()> {
+fn start_worker(session: SharedSession, signals: Signals) -> std::io::Result<()> {
     thread::Builder::new().name("services".to_string()).spawn(move || {
         while !session.lock().is_finished() {
-            if signals.take() {
+            if signals.take_stop() {
                 session.request_stop();
+            }
+            if signals.take_reload() {
+                session.lock().reload(Instant::now());
             }
             session.lock().tick(Instant::now());
             thread::sleep(TICK_INTERVAL);

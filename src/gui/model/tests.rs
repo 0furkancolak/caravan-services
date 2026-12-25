@@ -26,7 +26,9 @@ fn setup() -> Setup {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join(CONFIG_NAME);
     std::fs::write(&path, TWO_SERVICES).unwrap();
-    let session = Session::new(config::load(&path).unwrap_or_else(|error| panic!("{error}")));
+    let session = Session::new(
+        config::load(&path, config::Selection::default()).unwrap_or_else(|error| panic!("{error}")),
+    );
     let mut setup = Setup { directory, session, model: Model::new() };
     setup.model.refresh(&setup.session, Instant::now());
     setup

@@ -100,6 +100,11 @@ fn errors_name_the_line_but_never_quote_the_file() {
         ("restart = \"s3cret\"", "restart"),
         ("once = \"s3cret\"", "once"),
         ("stop_timeout_secs = 987654", "stop_timeout_secs"),
+        ("env_file = \"s3cret\"", "env_file cannot be read"),
+        ("groups = [\"s3cret !\"]", "groups"),
+        ("watch = [\"s3cret\"]", "watch"),
+        ("url = \"https://s3cret.example.com\"", "url"),
+        ("health_interval_secs = 987654", "health_interval_secs"),
     ];
     for (line, expected) in cases {
         let error = error_of(&format!("[services.a]\ncommand = \"x\"\n{line}\n"));
@@ -122,7 +127,7 @@ fn rejects_files_that_are_too_large() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("large.toml");
     std::fs::write(&path, "#".repeat(MAX_CONFIG_BYTES as usize + 1)).unwrap();
-    assert!(load(&path).err().unwrap().contains("larger than"));
+    assert!(load(&path, Selection::default()).err().unwrap().contains("larger than"));
 }
 
 #[test]
@@ -131,7 +136,7 @@ fn notices_when_the_file_changes_after_loading() {
     let path = directory.path().join("services.toml");
     let text = "services.a = { command = \"x\" }";
     std::fs::write(&path, text).unwrap();
-    let source = load(&path).unwrap_or_else(|error| panic!("{error}")).source;
+    let source = load(&path, Selection::default()).unwrap_or_else(|error| panic!("{error}")).source;
 
     std::fs::write(&path, text).unwrap();
     assert!(!source.has_changed(), "saving the same text is not a change");
@@ -178,8 +183,49 @@ fn a_failed_reload_reports_the_problem_without_the_path() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("services.toml");
     std::fs::write(&path, "services.a = { command = \"x\" }").unwrap();
-    let source = load(&path).unwrap_or_else(|error| panic!("{error}")).source;
+    let source = load(&path, Selection::default()).unwrap_or_else(|error| panic!("{error}")).source;
     assert!(source.reload().is_ok());
     std::fs::write(&path, "services.a = { }").unwrap();
     assert_eq!(source.reload().err().unwrap(), "service \"a\": command is missing");
+}
+
+#[test]
+fn the_config_wins_over_the_environment_file() {
+    let base = tempfile::tempdir().unwrap();
+    std::fs::write(base.path().join(".env"), "MODE=file\nTOKEN=x\n").unwrap();
+    let text = r#"services.a = { command = "x", env_file = ".env", environment = { MODE = "config" } }"#;
+    let specs = parse(text, base.path()).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(specs[0].environment["MODE"], "config");
+    assert_eq!(specs[0].environment["TOKEN"], "x");
+
+    std::fs::write(base.path().join(".env"), "MODE=x\ns3cret\n").unwrap();
+    let error = parse(text, base.path()).err().unwrap();
+    assert_eq!(error, "service \"a\": line 1: env_file is not valid: line 2 is not NAME=value");
+}
+
+#[test]
+fn reads_health_watch_groups_and_url() {
+    let base = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(base.path().join("backend/src")).unwrap();
+    let text = r#"
+        [services.api]
+        command = "x"
+        directory = "backend"
+        ready_http = "http://localhost:8080/health"
+        health_interval_secs = 5
+        watch = ["src"]
+        groups = ["web"]
+
+        [services.site]
+        command = "x"
+        url = "http://127.0.0.1:3000/app"
+    "#;
+    let specs = parse(text, base.path()).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(specs[0].health_interval, Some(Duration::from_secs(5)));
+    assert_eq!(specs[0].watch, [base.path().join("backend/src")]);
+    assert_eq!(specs[0].groups, ["web"]);
+    assert_eq!(specs[0].url.as_deref(), Some("http://localhost:8080/"));
+    assert_eq!(specs[1].url.as_deref(), Some("http://127.0.0.1:3000/app"));
+    let error = error_of("services.a = { command = \"x\", health_interval_secs = 5 }");
+    assert!(error.contains("needs ready_port or ready_http"), "{error}");
 }

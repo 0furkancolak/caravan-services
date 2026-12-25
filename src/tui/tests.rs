@@ -26,7 +26,9 @@ fn setup(config_text: &str) -> Setup {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join(CONFIG_NAME);
     std::fs::write(&path, config_text).unwrap();
-    let session = Session::new(config::load(&path).unwrap_or_else(|error| panic!("{error}")));
+    let session = Session::new(
+        config::load(&path, config::Selection::default()).unwrap_or_else(|error| panic!("{error}")),
+    );
     let app = App::new(&session);
     Setup { directory, session, app }
 }
@@ -42,7 +44,7 @@ fn screen_text_at_width(width: u16, session: &Session, app: &mut App) -> String 
 }
 
 fn line(text: impl Into<Arc<str>>) -> LogLine {
-    LogLine { service: Arc::from("test"), source: LogSource::Service, text: text.into() }
+    LogLine { at: Instant::now(), service: Arc::from("test"), source: LogSource::Service, text: text.into() }
 }
 
 struct ViewedLog {
@@ -213,7 +215,7 @@ fn the_combined_log_names_the_services() {
         setup("services.api = { command = \"x\" }\nservices.db = { command = \"x\" }");
     session.push_for_test(ServiceId(0), LogSource::Service, "one");
     session.push_for_test(ServiceId(1), LogSource::Supervisor, "two");
-    app.apply(Action::SwitchLog, &mut session, Instant::now());
+    app.apply(Action::ShowAll, &mut session, Instant::now());
     let screen = screen_text(&session, &mut app);
     for text in ["all services", "api | one", "db | -- two"] {
         assert!(screen.contains(text), "{screen}");
@@ -260,4 +262,24 @@ fn the_selection_moves_on_when_a_reload_removes_the_service() {
     app.apply(Action::Reload, &mut session, Instant::now());
     app.keep_selection_valid(&session);
     assert_eq!(session.service(app.selected).map(Service::name), Some("web"));
+}
+
+#[test]
+fn the_history_has_only_what_happened_to_the_services() {
+    let Setup { mut session, mut app, .. } = setup(ONE_SERVICE);
+    session.push_for_test(ServiceId(0), LogSource::Service, "own output");
+    session.push_for_test(ServiceId(0), LogSource::Supervisor, "ready on port 80");
+    app.apply(Action::ShowHistory, &mut session, Instant::now());
+    let screen = screen_text(&session, &mut app);
+    assert!(screen.contains(" history ") && screen.contains("0s ago"), "{screen}");
+    assert!(screen.contains("-- ready on port 80") && !screen.contains("own output"), "{screen}");
+    app.apply(Action::ShowHistory, &mut session, Instant::now());
+    assert!(screen_text(&session, &mut app).contains("own output"));
+}
+
+#[test]
+fn a_service_without_a_page_explains_what_is_missing() {
+    let Setup { mut session, mut app, .. } = setup(ONE_SERVICE);
+    app.apply(Action::OpenInBrowser, &mut session, Instant::now());
+    assert!(screen_text(&session, &mut app).contains("has no page to open"));
 }

@@ -2,23 +2,30 @@ use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1};
 
-/// Remembers a request to stop until the main loop asks for it.
-pub struct StopSignals {
-    received: Arc<AtomicBool>,
+/// Remembers what a signal has asked for until the main loop looks.
+pub struct Signals {
+    stop: Arc<AtomicBool>,
+    reload: Arc<AtomicBool>,
 }
 
-impl StopSignals {
+impl Signals {
     pub fn register() -> io::Result<Self> {
-        let received = Arc::new(AtomicBool::new(false));
+        let signals = Self { stop: Arc::default(), reload: Arc::default() };
         for signal in [SIGINT, SIGTERM, SIGHUP, SIGQUIT] {
-            signal_hook::flag::register(signal, Arc::clone(&received))?;
+            signal_hook::flag::register(signal, Arc::clone(&signals.stop))?;
         }
-        Ok(Self { received })
+        // SIGHUP, the usual signal for this, already means that the terminal is closed.
+        signal_hook::flag::register(SIGUSR1, Arc::clone(&signals.reload))?;
+        Ok(signals)
     }
 
-    pub fn take(&self) -> bool {
-        self.received.swap(false, Ordering::Relaxed)
+    pub fn take_stop(&self) -> bool {
+        self.stop.swap(false, Ordering::Relaxed)
+    }
+
+    pub fn take_reload(&self) -> bool {
+        self.reload.swap(false, Ordering::Relaxed)
     }
 }

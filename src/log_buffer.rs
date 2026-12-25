@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::supervisor::LogSource;
 
@@ -8,6 +9,7 @@ pub const MAX_LINES: usize = 2000;
 
 #[derive(Debug, Clone)]
 pub struct LogLine {
+    pub at: Instant,
     pub service: Arc<str>,
     pub source: LogSource,
     pub text: Arc<str>,

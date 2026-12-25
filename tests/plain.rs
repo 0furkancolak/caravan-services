@@ -201,3 +201,92 @@ fn asking_for_a_missing_window_says_how_to_install_it() {
     position(&stderr(&output), "--features gui");
     assert!(!project.path().join("ids").exists());
 }
+
+#[test]
+fn check_and_init_start_nothing() {
+    let project = Project::new(&format!("[services.family]\ncommand = \"{FAMILY}\"\n"));
+    let output = program(&project).arg("check").output().unwrap();
+    assert!(output.status.success());
+    assert!(stdout(&output).ends_with("  1. family\n"), "{}", stdout(&output));
+    assert!(!project.path().join("ids").exists());
+
+    let output = program(&project).arg("init").output().unwrap();
+    assert!(!output.status.success() && stderr(&output).contains("already exists"));
+    assert!(program(&project).args(["init", "new.toml"]).status().unwrap().success());
+    assert!(program(&project).args(["check", "new.toml"]).status().unwrap().success());
+}
+
+#[test]
+fn only_the_chosen_services_run_and_write_their_logs_to_files() {
+    let project = Project::new(
+        r#"
+        services.db = { command = "echo db ran" }
+        services.api = { command = "echo api ran", depends_on = ["db"], groups = ["back"] }
+        services.web = { command = "echo web ran" }
+        "#,
+    );
+    for option in [["--only", "api"], ["--group", "back"]] {
+        let output = program(&project).args(option).args(["--log-dir", "logs"]).output().unwrap();
+        let text = stdout(&output);
+        assert!(output.status.success() && text.contains("db ran") && text.contains("api ran"), "{text}");
+        assert!(!text.contains("web"), "{text}");
+    }
+    let log = std::fs::read_to_string(project.path().join("logs/api.log")).unwrap();
+    assert_eq!(log.matches("api ran\n").count(), 2, "{log}");
+    assert!(!project.path().join("logs/web.log").exists());
+    let output = program(&project).args(["--only", "nothing"]).output().unwrap();
+    assert!(!output.status.success() && stderr(&output).contains("no service \"nothing\""));
+}
+
+/// Waits for a second family after the first and checks that neither outlives the program.
+fn assert_restart_leaves_no_process_behind(project: &Project, trigger: impl Fn(&Child, usize)) {
+    let mut child = start(project);
+    let first = project.wait_for_ids("ids", FAMILY_SIZE);
+    let mut attempt = 0;
+    support::wait_until("the restart", || {
+        trigger(&child, attempt);
+        attempt += 1;
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        std::fs::read_to_string(project.path().join("ids")).unwrap().lines().count() >= 2 * FAMILY_SIZE
+    });
+    assert_all_gone(&first);
+    let all = project.wait_for_ids("ids", 2 * FAMILY_SIZE);
+    send(&child, Signal::SIGINT);
+    assert!(wait_for_exit(&mut child).success());
+    assert_all_gone(&all);
+}
+
+#[test]
+fn a_restart_after_a_file_change_leaves_no_process_behind() {
+    let project = Project::new(&format!("[services.a]\ncommand = \"{FAMILY}\"\nwatch = [\"src\"]\n"));
+    std::fs::create_dir(project.path().join("src")).unwrap();
+    assert_restart_leaves_no_process_behind(&project, |_, attempt| {
+        std::fs::write(project.path().join("src/main.py"), "x".repeat(attempt)).unwrap();
+    });
+}
+
+#[test]
+fn a_reload_by_signal_leaves_no_process_behind() {
+    let config =
+        |number| format!("[services.a]\ncommand = \"{FAMILY}\"\nenvironment = {{ NUMBER = \"{number}\" }}\n");
+    let project = Project::new(&config(0));
+    assert_restart_leaves_no_process_behind(&project, |child, _| {
+        std::fs::write(project.path().join("caravan-services.toml"), config(1)).unwrap();
+        send(child, Signal::SIGUSR1);
+    });
+}
+
+#[test]
+fn a_restart_after_a_failed_health_check_leaves_no_process_behind() {
+    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
+    // Closes its port after a second but keeps running.
+    let server = "import socket, time; s = socket.create_server((\\\"127.0.0.1\\\", PORT)); \
+                  time.sleep(1); s.close(); time.sleep(600)"
+        .replace("PORT", &port.to_string());
+    let project = Project::new(&format!(
+        "[services.a]\ncommand = \"echo $$ >> ids; sh -c 'echo $$ >> ids; exec sleep 600' & \
+         echo $! >> ids; exec python3 -c '{server}'\"\nready_port = {port}\n\
+         health_interval_secs = 1\nrestart = \"on-failure\"\n"
+    ));
+    assert_restart_leaves_no_process_behind(&project, |_, _| {});
+}

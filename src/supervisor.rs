@@ -9,8 +9,10 @@ use std::time::{Duration, Instant};
 
 use crate::config::{ReadyWhen, RestartPolicy, ServiceSpec};
 use crate::output::OutputLine;
+use crate::port_owner;
 use crate::process::{Progress, ServiceProcess};
-use crate::readiness::{ReadinessProbe, accepts_connections};
+use crate::readiness::{HealthMonitor, ReadinessProbe, accepts_connections};
+use crate::watcher::{MAX_FILES, Watcher};
 use backoff::{Backoff, MAX_ATTEMPTS};
 
 pub use reload::ReloadSummary;
@@ -93,6 +95,9 @@ impl Supervisor {
         match self.phase {
             Phase::Running => {
                 self.check_readiness(now);
+                self.check_health(now);
+                self.check_watched_files(now);
+                self.continue_group_restarts(now);
                 self.wake_retries(now);
                 self.start_unblocked_services(now);
                 self.announce_waits();
@@ -116,6 +121,7 @@ impl Supervisor {
         let Some(index) = self.controllable(id) else { return };
         let service = &mut self.services[index];
         service.backoff = Backoff::default();
+        service.waits_for_dependents = false;
         let Some(process) = &mut service.process else {
             service.wait_to_start();
             return;
@@ -130,6 +136,7 @@ impl Supervisor {
     pub fn stop(&mut self, id: ServiceId, now: Instant) {
         let Some(index) = self.controllable(id) else { return };
         let service = &mut self.services[index];
+        service.waits_for_dependents = false;
         if let Some(process) = &mut service.process {
             process.request_stop(now);
             service.state = ServiceState::Stopping(AfterStop::StayStopped);
@@ -158,6 +165,7 @@ impl Supervisor {
 
     fn cancel_starts(&mut self) {
         for service in &mut self.services {
+            service.waits_for_dependents = false;
             match &service.state {
                 ServiceState::Waiting => service.state = ServiceState::Stopped,
                 ServiceState::Retrying { reason, .. } => {
@@ -262,6 +270,7 @@ impl Supervisor {
             self.collect_output();
             self.services[index].process = None;
             self.services[index].probe = None;
+            self.services[index].health = None;
             match progress {
                 Progress::Finished(status) => self.finish_service(index, status, now),
                 _ => {
@@ -335,14 +344,104 @@ impl Supervisor {
                 continue;
             }
             if service.probe.as_ref().is_some_and(ReadinessProbe::is_ready) {
-                let target = service.ready_target();
-                self.services[index].state = ServiceState::Running;
-                self.services[index].probe = None;
-                self.note(index, format!("ready on {target}"));
+                self.enter_ready_state(index);
             } else if now >= deadline {
                 let seconds = service.spec.ready_timeout.as_secs();
                 let reason = format!("{} was not ready within {seconds} s", service.ready_target());
                 self.stop_service(index, AfterStop::Fail(reason), now);
+            }
+        }
+    }
+
+    fn enter_ready_state(&mut self, index: usize) {
+        let service = &mut self.services[index];
+        service.state = ServiceState::Running;
+        service.probe = None;
+        let target = service.ready_target();
+        if let (ReadyWhen::Passes(check), Some(interval)) =
+            (&service.spec.ready, service.spec.health_interval)
+        {
+            // Without a thread for it the service still runs, only unchecked.
+            service.health = HealthMonitor::start(check.clone(), interval).ok();
+        }
+        self.note(index, format!("ready on {target}"));
+    }
+
+    /// A degraded service is restarted if it may restart by itself, and only marked otherwise.
+    fn check_health(&mut self, now: Instant) {
+        for index in 0..self.services.len() {
+            let service = &self.services[index];
+            let Some(health) = service.health.as_ref().filter(|_| !service.is_ending()) else { continue };
+            let problem = format!("{} no longer answers", service.ready_target());
+            match (&service.state, health.is_failing()) {
+                (ServiceState::Running, true) if service.spec.restart == RestartPolicy::OnFailure => {
+                    self.note(index, format!("degraded: {problem}"));
+                    self.stop_service(index, AfterStop::Fail(problem), now);
+                }
+                (ServiceState::Running, true) => {
+                    self.services[index].state = ServiceState::Degraded;
+                    self.note(index, format!("degraded: {problem}"));
+                }
+                (ServiceState::Degraded, false) => {
+                    self.services[index].state = ServiceState::Running;
+                    self.note(index, "healthy again");
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn check_watched_files(&mut self, now: Instant) {
+        for index in 0..self.services.len() {
+            let service = &self.services[index];
+            let Some(watcher) = &service.watcher else { continue };
+            if watcher.take_overload() {
+                self.note(
+                    index,
+                    format!("watch covers more than {MAX_FILES} files, changes are not noticed"),
+                );
+                continue;
+            }
+            let may_restart = !matches!(
+                service.state,
+                ServiceState::Stopped | ServiceState::Stopping(_) | ServiceState::Waiting
+            );
+            let id = service.id;
+            if watcher.take_change() && may_restart {
+                self.note(index, "watched files have changed");
+                self.restart(id, now);
+            }
+        }
+    }
+
+    /// Restarts a service together with the running services that need it. They stop in the
+    /// order of a shutdown, and start again when their dependencies are ready.
+    pub fn restart_with_dependents(&mut self, id: ServiceId, now: Instant) {
+        let Some(index) = self.controllable(id) else { return };
+        let mut names = vec![self.services[index].spec.name.clone()];
+        // In start order, every dependent comes after the services it needs.
+        for service in &self.services[index + 1..] {
+            if service.is_active() && service.spec.depends_on.iter().any(|name| names.contains(name)) {
+                names.push(service.spec.name.clone());
+            }
+        }
+        for service in &mut self.services {
+            service.waits_for_dependents |= names.contains(&service.spec.name);
+        }
+        self.continue_group_restarts(now);
+    }
+
+    fn continue_group_restarts(&mut self, now: Instant) {
+        for index in 0..self.services.len() {
+            let service = &self.services[index];
+            let name = &service.spec.name;
+            let blocks = |other: &Service| {
+                let is_going = other.waits_for_dependents || matches!(other.state, ServiceState::Stopping(_));
+                is_going && other.process.is_some() && other.spec.depends_on.contains(name)
+            };
+            if service.waits_for_dependents && !self.services.iter().any(blocks) {
+                let id = service.id;
+                self.restart(id, now);
             }
         }
     }
@@ -386,7 +485,8 @@ impl Supervisor {
                 // After a reload the port may belong to a service that is about to release it.
                 return;
             }
-            return self.fail(index, format!("port {port} is already in use"), now);
+            let owner = port_owner::find(port).map(|owner| format!(" by {owner}")).unwrap_or_default();
+            return self.fail(index, format!("port {port} is already in use{owner}"), now);
         }
         match self.spawn_service(index, now) {
             Ok(process_id) => self.note(index, format!("started, process {process_id}")),
@@ -405,6 +505,9 @@ impl Supervisor {
             }
             ReadyWhen::Started | ReadyWhen::Finished => ServiceState::Running,
         };
+        if service.watcher.is_none() && !service.spec.watch.is_empty() {
+            service.watcher = Some(Watcher::start(service.spec.watch.clone())?);
+        }
         service.process = Some(process);
         service.started_at = Some(now);
         #[cfg(feature = "gui")]
