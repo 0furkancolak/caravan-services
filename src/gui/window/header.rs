@@ -5,14 +5,14 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, Pixels, SharedString,
     Styled, div, prelude::FluentBuilder, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::ButtonVariants;
 use gpui_component::{ActiveTheme, Disableable, Icon};
 
 use super::parts::{icon_button, small_icon};
 use super::{KEY_CONTEXT, Layout, MainWindow, Reload};
 use crate::gui::APP_NAME;
 use crate::gui::icons::AppIcon;
-use crate::gui::theme::{CONTROL_HEIGHT, SECTION_SIZE, SMALL_SIZE, surface};
+use crate::gui::theme::{SECTION_SIZE, SMALL_SIZE, surface};
 use crate::session::{NoticeKind, Session};
 
 pub const HEADER_HEIGHT: Pixels = px(52.);
@@ -90,19 +90,15 @@ impl MainWindow {
                     this.change(cx, |session, _| session.dismiss_notice());
                 }),
             );
-            let retry = Button::new("retry")
-                .label("Reload")
-                .h(CONTROL_HEIGHT)
-                .disabled(!self.model.takes_orders())
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.change(cx, Session::reload)));
             let text = SharedString::from(notice.text.clone());
-            messages
-                .push(message(icon, color, text, cx).when(is_error, |row| row.child(retry)).child(dismiss));
+            messages.push(message(icon, color, text, cx).child(dismiss));
         }
         if messages.is_empty() {
             return None;
         }
-        let list = div().relative().flex().flex_col().flex_none().items_center().gap(px(8.));
+        // Above the map instead of before it, so that the nodes stay where they are.
+        let list = div().absolute().top(HEADER_HEIGHT).left_0().right_0();
+        let list = list.flex().flex_col().items_center().gap(px(8.));
         Some(list.px(layout.gap()).children(messages).into_any_element())
     }
 }

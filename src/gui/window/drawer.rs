@@ -101,7 +101,15 @@ impl MainWindow {
         ];
         let services = self.model.tabs.services().filter_map(|id| self.model.row(id));
         tabs.extend(services.map(|row| self.render_service_tab(row, cx)));
-        let strip = div().id("tabs").flex().flex_1().min_w_0().gap(px(4.)).overflow_x_scroll().children(tabs);
+        let strip = div()
+            .id("tabs")
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(4.))
+            .overflow_x_scroll()
+            .track_scroll(&self.tabs_scroll)
+            .children(tabs);
         let (icon, tooltip) = if is_open {
             (AppIcon::Collapse, "Close the drawer")
         } else {

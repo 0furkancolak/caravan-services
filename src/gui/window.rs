@@ -97,6 +97,7 @@ pub struct MainWindow {
     must_reveal_selection: bool,
     drawer: DrawerState,
     drawer_height: Pixels,
+    tabs_scroll: ScrollHandle,
     log_scroll: UniformListScrollHandle,
     /// Where the log was at the last refresh.
     log_offset: Pixels,
@@ -159,6 +160,7 @@ impl MainWindow {
             must_reveal_selection: false,
             drawer: DrawerState::Open,
             drawer_height: drawer::first_height(window),
+            tabs_scroll: ScrollHandle::new(),
             log_scroll: UniformListScrollHandle::new(),
             log_offset: Pixels::ZERO,
             _refresh: cx.spawn(async move |this, cx| {
@@ -229,6 +231,7 @@ impl MainWindow {
         choose(&mut self.model);
         self.model.refresh(&self.session.lock(), Instant::now());
         self.log_scroll.scroll_to_bottom();
+        self.tabs_scroll.scroll_to_item(self.model.tabs.active_position());
         cx.notify();
     }
 
@@ -346,8 +349,8 @@ impl Render for MainWindow {
         handle_keys(root, cx)
             .child(map::render_dunes(cx.theme()))
             .child(self.render_header(layout, cx))
-            .children(self.render_messages(layout, cx))
             .child(self.render_map(layout, window, cx))
+            .children(self.render_messages(layout, cx))
             .child(self.render_drawer(layout, window, cx))
     }
 }

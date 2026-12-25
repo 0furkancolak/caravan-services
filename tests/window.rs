@@ -28,6 +28,11 @@ stop_timeout_secs = 600
 [services.web]
 command = "echo $$ >> web-ids; exec sleep 600"
 "#;
+/// Without dependencies on the map, the only node stands in the middle of it.
+const ONE_SERVICE: &str = r#"
+[services.db]
+command = "echo $$ >> db-ids; echo $$ >> web-ids; exec sleep 600"
+"#;
 const WINDOW_NAME: &str = "caravan-services";
 const NO_DATA: u32 = 0;
 const FORMAT_32_BIT: u8 = 32;
@@ -118,6 +123,23 @@ impl OpenWindow {
         self.display.xdotool(&["windowfocus", "--sync", &self.id, "key", keys]);
     }
 
+    /// The map is what the header and the drawer leave of the window.
+    fn click_restart_of_the_only_node(&self) {
+        let geometry = self.display.xdotool(&["getwindowgeometry", "--shell", &self.id]);
+        let value = |name: &str| -> i32 {
+            let line = geometry.lines().find_map(|line| line.strip_prefix(name)).unwrap();
+            line.trim_start_matches('=').parse().unwrap()
+        };
+        let drawer = value("HEIGHT") * 42 / 100;
+        let node_middle = (52 + value("HEIGHT") - drawer) / 2;
+        // The second button in the last line of the node.
+        let position = [(value("WIDTH") / 2 - 6).to_string(), (node_middle + 20).to_string()];
+        self.display.xdotool(&["mousemove", "--window", &self.id, &position[0], &position[1]]);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        self.display.xdotool(&["click", "1"]);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+
     /// Sends what a window manager sends for its close button.
     fn click_close(&self) {
         let (connection, _) = x11rb::connect(Some(&self.display.name)).unwrap();
@@ -183,6 +205,36 @@ fn keys_restart_the_selected_service() {
             window.press(keys);
         }
         window.project.wait_for_ids("web-ids", 2);
+        assert_all_gone(&first);
+        window.press("ctrl+q");
+    });
+}
+
+#[test]
+fn a_restart_with_dependents_leaves_no_process_behind() {
+    OpenWindow::open(CONFIG).ends_cleanly_after(|window| {
+        let mut first = window.project.wait_for_ids("db-ids", 2);
+        first.extend(window.project.wait_for_ids("web-ids", 1));
+        for keys in ["Down", "ctrl+d"] {
+            window.press(keys);
+        }
+        window.project.wait_for_ids("db-ids", 4);
+        window.project.wait_for_ids("web-ids", 2);
+        assert_all_gone(&first);
+        window.press("ctrl+q");
+    });
+}
+
+#[test]
+fn a_node_shows_its_buttons_under_the_mouse() {
+    OpenWindow::open(ONE_SERVICE).ends_cleanly_after(|window| {
+        let first = window.project.wait_for_ids("db-ids", 1);
+        window.project.wait_for_ids("web-ids", 1);
+        // The program may still be drawing its first frame, so the click is repeated.
+        wait_until("the restart", || {
+            window.click_restart_of_the_only_node();
+            std::fs::read_to_string(window.project.path().join("db-ids")).unwrap().lines().count() > 1
+        });
         assert_all_gone(&first);
         window.press("ctrl+q");
     });

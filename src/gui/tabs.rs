@@ -66,10 +66,17 @@ impl Tabs {
     }
 
     pub fn show_next(&mut self) {
+        let all = self.all();
+        self.active = all[(self.active_position() + 1) % all.len()];
+    }
+
+    pub fn active_position(&self) -> usize {
+        self.all().iter().position(|choice| *choice == self.active).unwrap_or(0)
+    }
+
+    fn all(&self) -> Vec<LogChoice> {
         let services = self.services().map(LogChoice::Service);
-        let all: Vec<LogChoice> = [LogChoice::All, LogChoice::History].into_iter().chain(services).collect();
-        let position = all.iter().position(|choice| *choice == self.active).unwrap_or(0);
-        self.active = all[(position + 1) % all.len()];
+        [LogChoice::All, LogChoice::History].into_iter().chain(services).collect()
     }
 
     /// A reload can remove services.
