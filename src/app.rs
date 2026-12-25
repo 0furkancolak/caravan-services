@@ -46,15 +46,13 @@ fn register_signals() -> Result<Signals, String> {
 #[cfg(feature = "gui")]
 fn run_in_window(mut session: Session, signals: Signals) -> Result<(), String> {
     session.measure_usage();
-    let failures = crate::gui::run(crate::gui::FirstView::Services(Box::new(session)), signals)?;
-    finish(Ok(()), &failures)
+    crate::gui::run(crate::gui::FirstView::Services(Box::new(session)), signals)
 }
 
 #[cfg(feature = "gui")]
 fn run_chooser(options: RunOptions) -> Result<(), String> {
     let first_view = crate::gui::FirstView::Chooser(options);
-    let failures = crate::gui::run(first_view, register_signals()?)?;
-    finish(Ok(()), &failures)
+    crate::gui::run(first_view, register_signals()?)
 }
 
 #[cfg(not(feature = "gui"))]
@@ -85,6 +83,10 @@ fn run_plain(mut session: Session, signals: &Signals) -> Result<(), String> {
 
 fn finish(result: io::Result<()>, failures: &[String]) -> Result<(), String> {
     result.map_err(|error| format!("terminal or output error: {error}"))?;
+    describe_failures(failures)
+}
+
+pub fn describe_failures(failures: &[String]) -> Result<(), String> {
     if failures.is_empty() { Ok(()) } else { Err(failures.join("\n                  ")) }
 }
 

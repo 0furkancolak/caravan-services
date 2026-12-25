@@ -10,6 +10,7 @@ use gpui::{
 };
 use gpui_component::Root;
 
+use crate::app::describe_failures;
 use crate::cli::RunOptions;
 use crate::config::Config;
 use crate::session::Session;
@@ -32,6 +33,7 @@ const WINDOW_WIDTH: f32 = 1200.;
 const WINDOW_HEIGHT: f32 = 760.;
 const MIN_WIDTH: f32 = 480.;
 const MIN_HEIGHT: f32 = 400.;
+const EXIT_FAILURE: i32 = 1;
 /// Without a display server GPUI would run on with a window that nobody can see.
 const NO_DISPLAY: &str = "headless";
 const MISSING_DISPLAY: &str = "there is no display to open a window on";
@@ -68,8 +70,8 @@ impl Drop for StopOnDrop {
     }
 }
 
-/// Returns the failures of the services once the window is closed.
-pub fn run(first_view: FirstView, signals: Signals) -> Result<Vec<String>, String> {
+/// Returns once the window is closed. On macOS the program ends with the window instead.
+pub fn run(first_view: FirstView, signals: Signals) -> Result<(), String> {
     let (session, chooser_options) = match first_view {
         FirstView::Services(session) => (*session, None),
         FirstView::Chooser(options) => (Session::new(Config::empty()), Some(options)),
@@ -88,19 +90,22 @@ pub fn run(first_view: FirstView, signals: Signals) -> Result<Vec<String>, Strin
             .detach();
             return;
         }
-        prepare(cx, &app_session);
+        prepare(cx, &app_session, &app_problem);
         open_window(cx, app_session, chooser_options, signals, app_problem);
     });
 
     drop(stop_on_drop);
-    if let Some(problem) = problem.lock().unwrap_or_else(PoisonError::into_inner).take() {
-        return Err(problem);
-    }
-    let failures = session.lock().failures();
-    Ok(failures)
+    result(&session, &problem)
 }
 
-fn prepare(cx: &mut App, session: &SharedSession) {
+fn result(session: &SharedSession, problem: &Problem) -> Result<(), String> {
+    match problem.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        Some(problem) => Err(problem),
+        None => describe_failures(&session.lock().failures()),
+    }
+}
+
+fn prepare(cx: &mut App, session: &SharedSession, problem: &Problem) {
     gpui_component::init(cx);
     cx.bind_keys(keys::bindings());
     set_menus(cx);
@@ -109,12 +114,23 @@ fn prepare(cx: &mut App, session: &SharedSession) {
     cx.on_action(move |_: &Quit, _| quit_session.request_stop());
 
     // On macOS the program ends inside `run`, for example at logout, so nothing after it is certain.
-    let last_session = session.clone();
+    let (last_session, last_problem) = (session.clone(), Arc::clone(problem));
     cx.on_app_quit(move |_| {
         last_session.lock().shut_down_and_wait();
+        if cfg!(target_os = "macos") {
+            exit_after_failure(&last_session, &last_problem);
+        }
         async {}
     })
     .detach();
+}
+
+/// AppKit would end the program with code 0, whatever has happened.
+fn exit_after_failure(session: &SharedSession, problem: &Problem) {
+    if let Err(message) = result(session, problem) {
+        crate::report(&message);
+        std::process::exit(EXIT_FAILURE);
+    }
 }
 
 /// The menu bar of macOS. The window has the same commands in its own menu.
