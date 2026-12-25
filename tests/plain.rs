@@ -2,11 +2,11 @@
 
 mod support;
 
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::process::{Child, Command, Output, Stdio};
 
 use nix::sys::signal::Signal;
-use support::{Project, assert_all_gone, send, wait_for_exit};
+use support::{Project, assert_all_gone, send, wait_for_exit, wait_until};
 
 /// A main process, a child and a grandchild; all three record their ids.
 const FAMILY: &str = "echo $$ >> ids; sh -c 'echo $$ >> ids; sleep 600 & echo $! >> ids; wait' & wait";
@@ -279,6 +279,8 @@ fn a_reload_by_signal_leaves_no_process_behind() {
 #[test]
 fn a_restart_after_a_failed_health_check_leaves_no_process_behind() {
     let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
+    // A process that another test starts holds a copy of the listener until its `exec`.
+    wait_until("the port to close", || TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
     // Closes its port after a second but keeps running.
     let server = "import socket, time; s = socket.create_server((\\\"127.0.0.1\\\", PORT)); \
                   time.sleep(1); s.close(); time.sleep(600)"

@@ -23,6 +23,7 @@ Options:
   --log-dir DIR  Also write the output of each service to DIR/NAME.log
   --plain        Print logs as lines instead of opening the screen
   --gui          Open a window (needs a build with the gui feature)
+  --choose       Open a window that asks for CONFIG and shows its services before it starts them
   -h, --help     Show this help
   -V, --version  Show the version";
 
@@ -64,10 +65,23 @@ pub enum Screen {
     Auto,
     Plain,
     Window,
+    /// A window that asks for the config file first.
+    Chooser,
 }
 
-pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
+/// How the program was started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    CommandLine,
+    /// A double click gives no arguments and no useful directory.
+    AppBundle,
+}
+
+pub fn parse(args: impl Iterator<Item = OsString>, origin: Origin) -> Result<Command, String> {
     let mut args = args.peekable();
+    if origin == Origin::AppBundle && args.peek().is_none() {
+        return Ok(Command::Run(RunOptions { screen: Screen::Chooser, ..RunOptions::default() }));
+    }
     let subcommand = args.next_if(|arg| arg == CHECK || arg == INIT);
     let mut options = RunOptions::default();
     let mut has_config_path = false;
@@ -86,6 +100,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             "-V" | "--version" => return Ok(Command::Version),
             "--plain" => options.screen = choose_screen(options.screen, Screen::Plain)?,
             "--gui" => options.screen = choose_screen(options.screen, Screen::Window)?,
+            "--choose" => options.screen = choose_screen(options.screen, Screen::Chooser)?,
             _ if option.starts_with('-') => return Err(format!("unknown option {option}")),
             _ if has_config_path => return Err("only one config file can be given".to_string()),
             _ => {
@@ -93,6 +108,9 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
                 has_config_path = true;
             }
         }
+    }
+    if options.screen == Screen::Chooser && has_config_path {
+        return Err("--choose asks for the config file, so none can be given".to_string());
     }
     match subcommand {
         Some(name) if name == CHECK => check_command(options),
@@ -120,7 +138,7 @@ fn names(list: &OsString) -> Result<Vec<String>, String> {
 
 fn choose_screen(current: Screen, wanted: Screen) -> Result<Screen, String> {
     if current != Screen::Auto && current != wanted {
-        return Err("--plain and --gui cannot be used together".to_string());
+        return Err("--plain, --gui and --choose cannot be used together".to_string());
     }
     Ok(wanted)
 }

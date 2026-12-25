@@ -5,6 +5,7 @@ mod cli;
 mod config;
 #[cfg(feature = "gui")]
 mod gui;
+mod launch;
 mod log_buffer;
 mod log_files;
 mod output;
@@ -16,6 +17,8 @@ mod session;
 mod signals;
 mod start_order;
 mod supervisor;
+#[cfg(test)]
+mod test_support;
 mod tui;
 mod usage;
 mod watcher;
@@ -23,12 +26,13 @@ mod watcher;
 use std::io::Write;
 use std::process::ExitCode;
 
-use cli::Command;
+use cli::{Command, Origin};
 
 const EXIT_USAGE: u8 = 2;
 
 fn main() -> ExitCode {
-    match cli::parse(std::env::args_os().skip(1)) {
+    let origin = if launch::is_in_app_bundle() { Origin::AppBundle } else { Origin::CommandLine };
+    match cli::parse(std::env::args_os().skip(1), origin) {
         Ok(Command::Help) => {
             println!("{}", cli::USAGE);
             ExitCode::SUCCESS

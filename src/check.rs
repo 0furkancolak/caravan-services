@@ -25,7 +25,8 @@ pub fn check(config_path: &Path, selection: Selection) -> Result<String, String>
     Ok(text)
 }
 
-fn describe(spec: &ServiceSpec) -> String {
+/// What `check` and the window tell about a service before it is started.
+pub fn describe(spec: &ServiceSpec) -> String {
     let mut facts = Vec::new();
     if !spec.depends_on.is_empty() {
         facts.push(format!("after {}", spec.depends_on.join(", ")));

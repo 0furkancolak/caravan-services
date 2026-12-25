@@ -3,6 +3,7 @@ use std::net::{Ipv4Addr, TcpListener};
 
 use super::*;
 use crate::readiness::ReadyCheck;
+use crate::test_support::closed_port;
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -54,8 +55,7 @@ fn process_id(supervisor: &Supervisor, index: usize) -> Option<u32> {
 
 #[test]
 fn waits_for_the_port_before_starting_dependents() {
-    let (listener, port) = listener_on_free_port();
-    drop(listener);
+    let port = closed_port();
     let mut db = spec("db", "sleep 600", &[]);
     db.ready = ReadyWhen::Passes(ReadyCheck::Port(port));
     db.ready_timeout = TEST_TIMEOUT;
@@ -73,8 +73,7 @@ fn waits_for_the_port_before_starting_dependents() {
 
 #[test]
 fn a_service_that_never_opens_its_port_fails_and_is_stopped() {
-    let (listener, port) = listener_on_free_port();
-    drop(listener);
+    let port = closed_port();
     let mut db = spec("db", "sleep 600", &[]);
     db.ready = ReadyWhen::Passes(ReadyCheck::Port(port));
     let mut supervisor = Supervisor::new(vec![db, spec("api", "sleep 600", &["db"])]);
@@ -180,8 +179,7 @@ fn a_second_stop_request_kills_at_once() {
 
 #[test]
 fn a_restart_during_a_failure_stop_starts_the_service_again() {
-    let (listener, port) = listener_on_free_port();
-    drop(listener);
+    let port = closed_port();
     let mut db = spec("db", "trap '' TERM; while :; do sleep 0.1; done", &[]);
     db.ready = ReadyWhen::Passes(ReadyCheck::Port(port));
     let mut supervisor = Supervisor::new(vec![db]);
@@ -196,8 +194,7 @@ fn a_restart_during_a_failure_stop_starts_the_service_again() {
 
 #[test]
 fn a_service_whose_main_process_ended_never_becomes_ready() {
-    let (listener, port) = listener_on_free_port();
-    drop(listener);
+    let port = closed_port();
     // The child ignores the stop request, so the group outlives the main process for a while.
     let mut db = spec("db", "(trap '' TERM; echo up; while :; do sleep 0.1; done) & sleep 0.5; exit 0", &[]);
     db.ready = ReadyWhen::Passes(ReadyCheck::Port(port));
@@ -213,9 +210,7 @@ fn a_service_whose_main_process_ended_never_becomes_ready() {
 
 #[test]
 fn a_waiting_service_names_the_missing_dependencies() {
-    let (listener, db_port) = listener_on_free_port();
-    let (cache_listener, cache_port) = listener_on_free_port();
-    drop((listener, cache_listener));
+    let (db_port, cache_port) = (closed_port(), closed_port());
     let waiting_on_port = |name, port| {
         let mut service = spec(name, "sleep 600", &[]);
         service.ready = ReadyWhen::Passes(ReadyCheck::Port(port));
@@ -316,6 +311,14 @@ fn a_service_stopped_by_hand_is_not_restarted() {
 }
 
 #[test]
+fn a_missing_program_is_named_as_the_reason() {
+    let mut supervisor = Supervisor::new(vec![spec("a", "surely-not-installed --token s3cret", &[])]);
+    tick_until(&mut supervisor, Supervisor::has_failed_service);
+    let expected = "a: exit status: 127, a program in the command was not found";
+    assert_eq!(supervisor.failures(), [expected]);
+}
+
+#[test]
 fn a_shutdown_ends_the_wait_for_a_restart() {
     let mut supervisor = failing_service_with_retries();
     tick_until(&mut supervisor, |supervisor| retry_at(supervisor).is_some());
@@ -348,8 +351,7 @@ fn a_failed_task_holds_its_dependents_back() {
 
 #[test]
 fn a_reloaded_service_may_take_over_the_port_of_another() {
-    let (listener, port) = listener_on_free_port();
-    drop(listener);
+    let port = closed_port();
     // The listener belongs to the test, but it stands for the service that is still stopping.
     let slow = spec("old", "trap 'sleep 0.5; exit 0' TERM; echo up; while :; do sleep 0.1; done", &[]);
     let mut supervisor = Supervisor::new(vec![slow]);
@@ -425,8 +427,7 @@ fn stop_all_waits_for_dependents_before_their_dependency() {
 
 /// Runs `db`, whose port the test itself opens, and returns it with the listener.
 fn service_with_health_check(restart: RestartPolicy) -> (Supervisor, TcpListener) {
-    let (listener, port) = listener_on_free_port();
-    drop(listener);
+    let port = closed_port();
     let mut db = spec("db", "sleep 600", &[]);
     db.ready = ReadyWhen::Passes(ReadyCheck::Port(port));
     db.ready_timeout = TEST_TIMEOUT;

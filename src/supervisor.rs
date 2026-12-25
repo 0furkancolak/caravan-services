@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::config::{ReadyWhen, RestartPolicy, ServiceSpec};
+use crate::launch;
 use crate::output::OutputLine;
 use crate::port_owner;
 use crate::process::{Progress, ServiceProcess};
@@ -29,6 +30,12 @@ mod window_support;
 pub const TICK_INTERVAL: Duration = Duration::from_millis(50);
 /// A tick that returns at least this many entries probably left more in the queue.
 pub const OUTPUT_QUEUE_LINES: usize = 1024;
+
+/// What a shell answers when it does not find a program.
+const SHELL_COMMAND_NOT_FOUND: i32 = 127;
+const NOT_FOUND: &str = "a program in the command was not found";
+const NOT_FOUND_IN_BUNDLE: &str = "a program in the command was not found: an app opened from Finder does not \
+     know the PATH of your terminal, so set PATH in environment or start caravan-services from a terminal";
 
 pub struct Supervisor {
     /// In start order: dependencies come before the services that need them.
@@ -290,11 +297,15 @@ impl Supervisor {
             ServiceState::Stopping(AfterStop::StayStopped) => self.enter_state(index, ServiceState::Stopped),
             ServiceState::Stopping(AfterStop::Fail(reason)) => self.fail(index, reason.clone(), now),
             ServiceState::Starting { .. } => {
-                let reason = format!("ended before {} was ready ({status})", service.ready_target());
+                let reason = format!(
+                    "ended before {} was ready ({})",
+                    service.ready_target(),
+                    describe_failure(status)
+                );
                 self.fail(index, reason, now);
             }
             _ if status.success() => self.enter_state(index, ServiceState::Exited),
-            _ => self.fail(index, status.to_string(), now),
+            _ => self.fail(index, describe_failure(status), now),
         }
     }
 
@@ -554,4 +565,14 @@ impl Supervisor {
             *state = ServiceState::Stopping(after);
         }
     }
+}
+
+/// Without the reason behind it, the number says nothing to somebody who has started the
+/// application with a double click, where `PATH` is shorter than in a terminal.
+fn describe_failure(status: ExitStatus) -> String {
+    if status.code() != Some(SHELL_COMMAND_NOT_FOUND) {
+        return status.to_string();
+    }
+    let hint = if launch::is_in_app_bundle() { NOT_FOUND_IN_BUNDLE } else { NOT_FOUND };
+    format!("{status}, {hint}")
 }

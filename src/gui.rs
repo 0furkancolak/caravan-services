@@ -11,6 +11,8 @@ use gpui::{
 };
 use gpui_component::Root;
 
+use crate::cli::RunOptions;
+use crate::config::Config;
 use crate::session::Session;
 use crate::signals::Signals;
 use crate::supervisor::TICK_INTERVAL;
@@ -23,6 +25,7 @@ macro_rules! shortcut {
     };
 }
 
+mod chooser;
 mod icons;
 mod log_filter;
 mod map;
@@ -40,6 +43,13 @@ const MIN_HEIGHT: f32 = 400.;
 /// Without a display server GPUI would run on with a window that nobody can see.
 const NO_DISPLAY: &str = "headless";
 const MISSING_DISPLAY: &str = "there is no display to open a window on";
+
+/// What the window shows when it opens.
+pub enum FirstView {
+    Map(Box<Session>),
+    /// Asks for the config file. Nothing runs until the user has confirmed it.
+    Chooser(RunOptions),
+}
 
 type Problem = Arc<Mutex<Option<String>>>;
 
@@ -67,7 +77,11 @@ impl Drop for StopOnDrop {
 }
 
 /// Returns the failures of the services once the window is closed.
-pub fn run(session: Session, signals: Signals) -> Result<Vec<String>, String> {
+pub fn run(first_view: FirstView, signals: Signals) -> Result<Vec<String>, String> {
+    let (session, chooser_options) = match first_view {
+        FirstView::Map(session) => (*session, None),
+        FirstView::Chooser(options) => (Session::new(Config::empty()), Some(options)),
+    };
     let session = SharedSession(Arc::new(Mutex::new(session)));
     let stop_on_drop = StopOnDrop(session.clone());
     let problem = Arc::new(Mutex::new(None));
@@ -83,7 +97,7 @@ pub fn run(session: Session, signals: Signals) -> Result<Vec<String>, String> {
             return;
         }
         prepare(cx, &app_session);
-        open_window(cx, app_session, signals, app_problem);
+        open_window(cx, app_session, chooser_options, signals, app_problem);
     });
 
     drop(stop_on_drop);
@@ -115,7 +129,13 @@ fn prepare(cx: &mut App, session: &SharedSession) {
     .detach();
 }
 
-fn open_window(cx: &mut App, session: SharedSession, signals: Signals, problem: Problem) {
+fn open_window(
+    cx: &mut App,
+    session: SharedSession,
+    chooser_options: Option<RunOptions>,
+    signals: Signals,
+    problem: Problem,
+) {
     let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -126,7 +146,7 @@ fn open_window(cx: &mut App, session: SharedSession, signals: Signals, problem: 
     };
     let window_session = session.clone();
     let opening = cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| MainWindow::new(window_session, window, cx));
+        let view = cx.new(|cx| MainWindow::new(window_session, chooser_options, window, cx));
         cx.new(|cx| Root::new(view, window, cx))
     });
     cx.spawn(async move |cx| {

@@ -5,7 +5,9 @@
 mod support;
 
 use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use nix::sys::signal::Signal;
 use support::{Project, assert_all_gone, send, wait_for_exit, wait_until};
@@ -33,6 +35,7 @@ const ONE_SERVICE: &str = r#"
 [services.db]
 command = "echo $$ >> db-ids; echo $$ >> web-ids; exec sleep 600"
 "#;
+const PROGRAM: &str = env!("CARGO_BIN_EXE_caravan-services");
 const WINDOW_NAME: &str = "caravan-services";
 const NO_DATA: u32 = 0;
 const FORMAT_32_BIT: u8 = 32;
@@ -98,13 +101,13 @@ impl OpenWindow {
     fn open(config: &str) -> Self {
         let display = Display::start();
         let project = Project::new(config);
-        let mut program = display
-            .command(env!("CARGO_BIN_EXE_caravan-services"))
-            .arg("--gui")
-            .current_dir(project.path())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut command = display.command(PROGRAM);
+        command.arg("--gui").current_dir(project.path());
+        Self::run(display, project, command)
+    }
+
+    fn run(display: Display, project: Project, mut command: Command) -> Self {
+        let mut program = command.stderr(Stdio::piped()).spawn().unwrap();
         let mut id = String::new();
         wait_until("the window", || {
             if let Some(status) = program.try_wait().unwrap() {
@@ -128,6 +131,18 @@ impl OpenWindow {
         read_errors(&mut self.program)
     }
 
+    /// Confirms the chosen file after `choose`, quits, and checks that no process is left.
+    fn ends_cleanly_after_choosing(self, choose: impl FnOnce(&Self)) {
+        choose(&self);
+        self.press("ctrl+Return");
+        self.ends_cleanly_after(|window| window.press("ctrl+q"));
+    }
+
+    fn type_config_path(&self) {
+        let path = self.project.path().join("caravan-services.toml");
+        self.display.xdotool(&["windowfocus", "--sync", &self.id, "type", path.to_str().unwrap()]);
+    }
+
     fn press(&self, keys: &str) {
         self.display.xdotool(&["windowfocus", "--sync", &self.id, "key", keys]);
     }
@@ -144,9 +159,9 @@ impl OpenWindow {
         // The second button in the last line of the node.
         let position = [(value("WIDTH") / 2 - 6).to_string(), (node_middle + 20).to_string()];
         self.display.xdotool(&["mousemove", "--window", &self.id, &position[0], &position[1]]);
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(500));
         self.display.xdotool(&["click", "1"]);
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(500));
     }
 
     /// Sends what a window manager sends for its close button.
@@ -252,7 +267,7 @@ fn a_node_shows_its_buttons_under_the_mouse() {
 #[test]
 fn a_missing_display_is_an_error_and_starts_nothing() {
     let project = Project::new(CONFIG);
-    let mut program = Command::new(env!("CARGO_BIN_EXE_caravan-services"))
+    let mut program = Command::new(PROGRAM)
         .arg("--gui")
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
@@ -264,4 +279,70 @@ fn a_missing_display_is_an_error_and_starts_nothing() {
     let errors = read_errors(&mut program);
     assert!(errors.contains("there is no display"), "{errors}");
     assert!(!project.path().join("db-ids").exists());
+}
+
+/// The folders of `caravan-services.app`, started as Finder does it: without arguments, in `/`
+/// and with a short `PATH`.
+struct AppBundle {
+    folder: tempfile::TempDir,
+}
+
+impl AppBundle {
+    fn new() -> Self {
+        // Beside the program, because a hard link cannot lead to another disk.
+        let folder = tempfile::tempdir_in(Path::new(PROGRAM).parent().unwrap()).unwrap();
+        let bundle = Self { folder };
+        std::fs::create_dir_all(bundle.program().parent().unwrap()).unwrap();
+        std::fs::hard_link(PROGRAM, bundle.program()).unwrap();
+        bundle
+    }
+
+    fn program(&self) -> PathBuf {
+        self.folder.path().join("caravan-services.app/Contents/MacOS/caravan-services")
+    }
+
+    fn open(&self, config: &str) -> OpenWindow {
+        let display = Display::start();
+        let mut command = display.command(self.program().to_str().unwrap());
+        command.current_dir("/").env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+        OpenWindow::run(display, Project::new(config), command)
+    }
+}
+
+#[test]
+fn an_application_runs_nothing_before_its_config_file_is_confirmed() {
+    let bundle = AppBundle::new();
+    bundle.open(CONFIG).ends_cleanly_after_choosing(|window| {
+        window.type_config_path();
+        window.press("Return");
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(!window.project.path().join("db-ids").exists(), "started without a confirmation");
+    });
+}
+
+#[test]
+fn an_application_closes_without_a_choice() {
+    let bundle = AppBundle::new();
+    for keys in ["ctrl+q", "ctrl+w"] {
+        let mut window = bundle.open(CONFIG);
+        window.press(keys);
+        assert!(wait_for_exit(&mut window.program).success(), "{keys}");
+        assert_eq!(read_errors(&mut window.program), "", "{keys}");
+        assert!(!window.project.path().join("db-ids").exists());
+    }
+}
+
+#[test]
+fn an_application_explains_a_program_that_is_not_in_its_short_path() {
+    let bundle = AppBundle::new();
+    let mut window = bundle.open("services.web.command = \"surely-not-installed\"");
+    window.type_config_path();
+    window.press("Return");
+    std::thread::sleep(Duration::from_secs(1));
+    window.press("ctrl+Return");
+    std::thread::sleep(Duration::from_secs(1));
+    window.press("ctrl+q");
+    assert!(!wait_for_exit(&mut window.program).success());
+    let errors = read_errors(&mut window.program);
+    assert!(errors.contains("opened from Finder does not know the PATH"), "{errors}");
 }

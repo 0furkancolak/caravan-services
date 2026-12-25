@@ -5,6 +5,7 @@ mod support;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::AsFd;
+use std::os::unix::fs::PermissionsExt;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -40,11 +41,15 @@ struct Screen {
 
 impl Screen {
     fn open(project: &Project) -> Self {
+        Self::run(project, Command::new(env!("CARGO_BIN_EXE_caravan-services")))
+    }
+
+    fn run(project: &Project, mut command: Command) -> Self {
         let _guard = SPAWN_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let size = Winsize { ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0 };
         let pty = openpty(&size, None).unwrap();
         fcntl(&pty.master, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).unwrap();
-        let child = Command::new(env!("CARGO_BIN_EXE_caravan-services"))
+        let child = command
             .current_dir(project.path())
             .stdin(pty.slave.try_clone().unwrap())
             .stdout(pty.slave.try_clone().unwrap())
@@ -165,6 +170,57 @@ fn a_restart_through_a_finished_task_leaves_no_process_behind() {
     screen.press(b"q");
     assert!(wait_for_exit(&mut screen.child).success());
     assert_all_gone(&all);
+}
+
+/// Stands in for the program that opens the browser, which has another name on macOS.
+fn add_false_opener(project: &Project) {
+    for name in ["xdg-open", "open"] {
+        let path = project.path().join(name);
+        std::fs::write(&path, "#!/bin/sh\necho \"$1\" >> opened\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+#[test]
+fn opens_the_page_of_the_selected_service() {
+    let project = Project::new(
+        r#"
+        [services.site]
+        command = "echo site-is-up; sleep 600"
+        url = "http://127.0.0.1:3000/start"
+        "#,
+    );
+    add_false_opener(&project);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_caravan-services"));
+    command.env("PATH", format!("{}:/usr/bin:/bin", project.path().display()));
+    let mut screen = Screen::run(&project, command);
+    screen.wait_for_text("site-is-up");
+    screen.press(b"o");
+    let opened = project.path().join("opened");
+    wait_until("the page", || {
+        std::fs::read_to_string(&opened).is_ok_and(|text| text == "http://127.0.0.1:3000/start\n")
+    });
+    screen.press(b"q");
+    assert!(wait_for_exit(&mut screen.child).success());
+}
+
+#[test]
+fn names_the_missing_program_that_would_open_the_browser() {
+    let project = Project::new(
+        r#"
+        [services.site]
+        command = "echo site-is-up; /bin/sleep 600"
+        url = "http://127.0.0.1:3000/"
+        "#,
+    );
+    let mut command = Command::new(env!("CARGO_BIN_EXE_caravan-services"));
+    command.env("PATH", project.path());
+    let mut screen = Screen::run(&project, command);
+    screen.wait_for_text("site-is-up");
+    screen.press(b"o");
+    screen.wait_for_text("open: No such file");
+    screen.press(b"q");
+    assert!(wait_for_exit(&mut screen.child).success());
 }
 
 fn assert_stops_everything(stop: impl FnOnce(&mut Screen)) {

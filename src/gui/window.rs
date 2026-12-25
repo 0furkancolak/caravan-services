@@ -12,8 +12,10 @@ use gpui_component::ActiveTheme;
 use gpui_component::input::{InputEvent, InputState};
 
 use super::SharedSession;
+use super::chooser::{Chooser, Confirmed};
 use super::model::Model;
 use super::theme::{self, BODY_SIZE, ThemeChoice};
+use crate::cli::RunOptions;
 use crate::session::{LogChoice, Session};
 use crate::supervisor::ServiceId;
 
@@ -23,6 +25,8 @@ mod log;
 mod map;
 mod node;
 mod parts;
+
+pub use parts::labeled_button;
 
 actions!(
     caravan_services,
@@ -86,6 +90,8 @@ enum DrawerState {
 
 pub struct MainWindow {
     session: SharedSession,
+    /// Shown instead of everything else until a config file is confirmed.
+    chooser: Option<Entity<Chooser>>,
     model: Model,
     theme: ThemeChoice,
     search: Entity<InputState>,
@@ -131,8 +137,14 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 impl MainWindow {
-    pub fn new(session: SharedSession, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        session: SharedSession,
+        chooser_options: Option<RunOptions>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         theme::apply(ThemeChoice::System, window, cx);
+        let chooser = chooser_options.map(|options| Self::open_chooser(options, window, cx));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: text or /pattern/"));
         let subscriptions = [
             cx.subscribe(&search, Self::search_changed),
@@ -141,7 +153,9 @@ impl MainWindow {
             cx.observe_window_appearance(window, |this, window, cx| theme::apply(this.theme, window, cx)),
         ];
         let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        if chooser.is_none() {
+            focus.focus(window, cx);
+        }
 
         let closing_session = session.clone();
         window.on_window_should_close(cx, move |_, _| {
@@ -151,6 +165,7 @@ impl MainWindow {
         });
         Self {
             session,
+            chooser,
             model: Model::new(),
             theme: ThemeChoice::System,
             search,
@@ -170,6 +185,33 @@ impl MainWindow {
             }),
             _subscriptions: subscriptions,
         }
+    }
+
+    fn open_chooser(options: RunOptions, window: &mut Window, cx: &mut Context<Self>) -> Entity<Chooser> {
+        let chooser = cx.new(|cx| Chooser::new(options, window, cx));
+        cx.subscribe_in(&chooser, window, Self::start_chosen).detach();
+        chooser
+    }
+
+    fn start_chosen(
+        &mut self,
+        _: &Entity<Chooser>,
+        confirmed: &Confirmed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chosen) = confirmed.take() else { return };
+        {
+            let mut session = self.session.lock();
+            // The window may have been closed at the same moment.
+            if session.is_shutting_down() {
+                return;
+            }
+            *session = chosen;
+        }
+        self.chooser = None;
+        self.focus.focus(window, cx);
+        cx.notify();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -345,9 +387,13 @@ impl Render for MainWindow {
             .size_full()
             .text_size(BODY_SIZE)
             .bg(cx.theme().background)
-            .text_color(cx.theme().foreground);
+            .text_color(cx.theme().foreground)
+            .on_action(cx.listener(|this, _: &CloseWindow, _, _| this.session.request_stop()))
+            .child(map::render_dunes(cx.theme()));
+        if let Some(chooser) = &self.chooser {
+            return root.child(chooser.clone());
+        }
         handle_keys(root, cx)
-            .child(map::render_dunes(cx.theme()))
             .child(self.render_header(layout, cx))
             .child(self.render_map(layout, window, cx))
             .children(self.render_messages(layout, cx))
@@ -389,5 +435,4 @@ fn handle_keys(root: gpui::Div, cx: &mut Context<MainWindow>) -> gpui::Div {
         this.resize_drawer(this.drawer_height - DRAWER_STEP, window, cx);
     }))
     .on_action(cx.listener(|this, _: &Leave, window, cx| this.clear_search(window, cx)))
-    .on_action(cx.listener(|this, _: &CloseWindow, _, _| this.session.request_stop()))
 }

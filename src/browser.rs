@@ -14,7 +14,8 @@ pub fn open(url: &str) -> io::Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .process_group(0)
-        .spawn()?;
+        .spawn()
+        .map_err(|error| io::Error::new(error.kind(), format!("{OPENER}: {error}")))?;
     // Somebody has to wait for the opener, or it stays in the process table.
     thread::Builder::new().name("browser".to_string()).spawn(move || opener.wait())?;
     Ok(())

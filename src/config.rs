@@ -113,6 +113,16 @@ pub struct Config {
     pub source: ConfigSource,
 }
 
+#[cfg(feature = "gui")]
+impl Config {
+    /// For the time before the user has chosen a file.
+    pub fn empty() -> Self {
+        let source =
+            ConfigSource { path: PathBuf::new(), text: String::new(), selection: Selection::default() };
+        Self { services: Vec::new(), source }
+    }
+}
+
 /// The file as it was read at startup. Not `Debug`, because it may hold secrets.
 pub struct ConfigSource {
     path: PathBuf,

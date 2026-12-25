@@ -1,7 +1,7 @@
 use super::*;
 
 fn parse_words(words: &[&str]) -> Result<Command, String> {
-    parse(words.iter().map(OsString::from))
+    parse(words.iter().map(OsString::from), Origin::CommandLine)
 }
 
 fn run_with(change: impl FnOnce(&mut RunOptions)) -> Result<Command, String> {
@@ -36,6 +36,17 @@ fn rejects_unknown_options_and_extra_paths() {
 fn reads_the_window_option_but_not_together_with_plain() {
     assert_eq!(parse_words(&["--gui"]), run_with(|options| options.screen = Screen::Window));
     assert!(parse_words(&["--gui", "--plain"]).is_err());
+}
+
+#[test]
+fn asks_for_the_config_file_on_request_or_after_a_double_click() {
+    let chooser = run_with(|options| options.screen = Screen::Chooser);
+    assert_eq!(parse_words(&["--choose"]), chooser);
+    assert_eq!(parse(std::iter::empty(), Origin::AppBundle), chooser);
+    assert_eq!(parse(["a.toml".into()].into_iter(), Origin::AppBundle), parse_words(&["a.toml"]));
+    assert!(parse_words(&["--choose", "a.toml"]).is_err());
+    assert!(parse_words(&["--choose", "--plain"]).is_err());
+    assert!(parse_words(&["check", "--choose"]).is_err());
 }
 
 #[test]

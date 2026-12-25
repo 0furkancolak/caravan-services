@@ -1,6 +1,7 @@
 use std::net::TcpListener;
 
 use super::*;
+use crate::test_support::closed_port;
 
 #[test]
 fn follows_the_listener() {
@@ -69,9 +70,7 @@ fn accepts_only_successful_http_answers() {
 
 #[test]
 fn a_probe_becomes_ready_when_the_listener_appears() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    let port = closed_port();
     let probe = ReadinessProbe::start(ReadyCheck::Port(port)).unwrap();
     assert!(!probe.is_ready());
     let _listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();

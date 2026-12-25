@@ -13,7 +13,7 @@ pub fn small_icon(icon: AppIcon, color: Hsla) -> Icon {
     Icon::from(icon).size(px(14.)).text_color(color)
 }
 
-pub fn labeled_button(id: &'static str, icon: AppIcon, label: &'static str) -> Button {
+pub fn labeled_button(id: &'static str, icon: AppIcon, label: impl Into<SharedString>) -> Button {
     Button::new(id).icon(Icon::from(icon).size(px(14.))).label(label).h(CONTROL_HEIGHT).px(px(12.))
 }
 
