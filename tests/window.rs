@@ -45,8 +45,10 @@ struct Display {
 
 impl Display {
     fn start() -> Self {
+        // Without `-noreset` the server resets whenever its last client leaves, and drops a
+        // program that connects at that moment.
         let mut server = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", "1000x700x24"])
+            .args(["-displayfd", "1", "-screen", "0", "1000x700x24", "-noreset"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -86,6 +88,12 @@ struct OpenWindow {
     id: String,
 }
 
+fn read_errors(program: &mut Child) -> String {
+    let mut errors = String::new();
+    program.stderr.take().unwrap().read_to_string(&mut errors).unwrap();
+    errors
+}
+
 impl OpenWindow {
     fn open(config: &str) -> Self {
         let display = Display::start();
@@ -99,7 +107,10 @@ impl OpenWindow {
             .unwrap();
         let mut id = String::new();
         wait_until("the window", || {
-            assert!(program.try_wait().unwrap().is_none(), "the program ended before it had a window");
+            if let Some(status) = program.try_wait().unwrap() {
+                let errors = read_errors(&mut program);
+                panic!("the program ended before it had a window, {status}: {errors}");
+            }
             id = display.xdotool(&["search", "--onlyvisible", "--name", WINDOW_NAME]).trim().to_string();
             !id.is_empty()
         });
@@ -114,9 +125,7 @@ impl OpenWindow {
         wait_for_exit(&mut self.program);
         ids.extend(self.project.wait_for_ids("db-ids", 1));
         assert_all_gone(&ids);
-        let mut errors = String::new();
-        self.program.stderr.take().unwrap().read_to_string(&mut errors).unwrap();
-        errors
+        read_errors(&mut self.program)
     }
 
     fn press(&self, keys: &str) {
@@ -252,8 +261,7 @@ fn a_missing_display_is_an_error_and_starts_nothing() {
         .spawn()
         .unwrap();
     assert!(!wait_for_exit(&mut program).success());
-    let mut errors = String::new();
-    program.stderr.take().unwrap().read_to_string(&mut errors).unwrap();
+    let errors = read_errors(&mut program);
     assert!(errors.contains("there is no display"), "{errors}");
     assert!(!project.path().join("db-ids").exists());
 }
