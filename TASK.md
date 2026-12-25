@@ -12,7 +12,14 @@ Projenin servislerini birlikte çalıştırır.
 - `restart = "on-failure"`: restart with a growing delay and an upper limit, never a service that the user stopped.
 - Ready check by HTTP (`ready_http`) and one-off jobs that must finish first (`once`).
 - Read the config again without closing the program; a broken file leaves the old config in use.
-- A GPUI window behind the `gui` feature, opened with `--gui`: services with state, port and uptime, process id, dependencies and restart count, buttons to start, stop and restart one or all of them, the log of one or all services, log search. It looks like a modern desktop application, in light and dark, wide and narrow. It shares its logic with the terminal screen. Test that no process is left behind however the window closes.
+- Repeat the ready check while a service runs (`health_interval_secs`). A service that no longer answers is restarted with `restart = "on-failure"`, and marked otherwise.
+- More settings, all optional, so that old config files keep working: `env_file`, `groups`, `watch` (restart after a file change) and `url` (open in the browser).
+- `--only` and `--group` start a part of the services with everything they depend on. `check` shows the start order, `init` writes a sample.
+- Restart one service together with the running services that depend on it.
+- Measure CPU and memory of each process group. Name the process that holds a busy port. Keep a history of starts, failures and restarts.
+- `--log-dir` writes the output to files of a limited size. The plain mode colors the names on a terminal and reads the config again on `SIGUSR1`.
+- Test every way to restart for processes that stay behind. Never show commands or environment values.
+- A GPUI window behind the `gui` feature, opened with `--gui`: services with state, port and uptime, process id, dependencies and restart count, buttons to start, stop and restart one or all of them, the log of one or all services, log search. It is a live map: services are nodes in layers, dependencies are arrows that fill during the start and show where a failure spreads. Logs are in a drawer with an adjustable height and several tabs, with a filter by text or pattern, a jump to errors and copying. It has its own look, in light and dark, wide and narrow, and works with the keyboard. It shares its logic with the terminal screen. Test that no process is left behind however the window closes.
 
 ## Done
 
