@@ -10,6 +10,7 @@ use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -25,6 +26,8 @@ command = "echo $$ >> db-ids; echo db-is-up; sleep 600 & wait"
 command = "echo $$ >> web-ids; echo web-is-up; sleep 600 & wait"
 depends_on = ["db"]
 "#;
+/// By then the program has been waiting for a key for a while.
+const WAITING_FOR_KEYS: Duration = Duration::from_secs(2);
 const CONTROL_C: &[u8] = b"\x03";
 
 /// A program started by another test between `openpty` and `fcntl` would inherit
@@ -257,6 +260,21 @@ fn closing_the_window_stops_everything() {
     let screen = Screen::open(&project);
     screen.wait_for_text("tick");
     let ids = project.wait_for_ids("ids", 1);
+    let mut child = screen.close_window();
+    assert_eq!(wait_for_exit(&mut child).code(), Some(1));
+    assert_all_gone(&ids);
+}
+
+/// Nothing is printed and no signal arrives here, so only the terminal itself tells that it is gone.
+#[test]
+fn a_quiet_screen_notices_that_its_window_is_gone() {
+    let project = Project::new(
+        "[services.db]\ncommand = \"echo db-is-up; sleep 600 & echo $! >> ids; echo $$ >> ids; wait\"\n",
+    );
+    let screen = Screen::open(&project);
+    screen.wait_for_text("db-is-up");
+    let ids = project.wait_for_ids("ids", 2);
+    thread::sleep(WAITING_FOR_KEYS);
     let mut child = screen.close_window();
     assert_eq!(wait_for_exit(&mut child).code(), Some(1));
     assert_all_gone(&ids);
