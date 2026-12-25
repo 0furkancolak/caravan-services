@@ -3,9 +3,10 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext, ClickEvent, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
-    ParentElement, Pixels, Render, ScrollHandle, Styled, Subscription, Task, UniformListScrollHandle, Window,
-    actions, div, prelude::FluentBuilder, px,
+    App, AppContext, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement,
+    IntoElement, KeyBinding, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render,
+    ScrollHandle, ScrollStrategy, Styled, Subscription, Task, UniformListScrollHandle, Window, actions, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::input::{InputEvent, InputState};
@@ -16,11 +17,12 @@ use super::theme::{self, BODY_SIZE, ThemeChoice};
 use crate::session::{LogChoice, Session};
 use crate::supervisor::ServiceId;
 
-mod detail;
+mod drawer;
+mod header;
 mod log;
+mod map;
+mod node;
 mod parts;
-mod service_list;
-mod toolbar;
 
 actions!(
     caravan_services,
@@ -29,18 +31,31 @@ actions!(
         CloseWindow,
         SelectPrevious,
         SelectNext,
+        SelectDependency,
+        SelectDependent,
+        KeepTab,
+        NextTab,
+        CloseTab,
         RestartSelected,
+        RestartWithDependents,
         StopOrStartSelected,
+        OpenPage,
         Reload,
         Find,
+        JumpToError,
+        Copy,
+        ToggleDrawer,
+        GrowDrawer,
+        ShrinkDrawer,
         Leave
     ]
 );
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(100);
 const KEY_CONTEXT: &str = "Services";
-/// Below this width the services become a strip above the log, and buttons lose their labels.
+/// Below this width the map runs from top to bottom with smaller nodes.
 const WIDE_LAYOUT_WIDTH: Pixels = px(760.);
+const DRAWER_STEP: Pixels = px(40.);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layout {
@@ -61,13 +76,27 @@ impl Layout {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DrawerState {
+    Open,
+    /// The mouse holds its upper edge.
+    Resizing,
+    Closed,
+}
+
 pub struct MainWindow {
     session: SharedSession,
     model: Model,
     theme: ThemeChoice,
     search: Entity<InputState>,
     focus: FocusHandle,
-    services_scroll: ScrollHandle,
+    /// The node under the mouse shows its buttons.
+    hovered: Option<ServiceId>,
+    map_scroll: ScrollHandle,
+    /// The next frame scrolls the map to the selected service.
+    must_reveal_selection: bool,
+    drawer: DrawerState,
+    drawer_height: Pixels,
     log_scroll: UniformListScrollHandle,
     /// Where the log was at the last refresh.
     log_offset: Pixels,
@@ -80,10 +109,22 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", SelectPrevious, context),
         KeyBinding::new("down", SelectNext, context),
+        KeyBinding::new("left", SelectDependency, context),
+        KeyBinding::new("right", SelectDependent, context),
+        KeyBinding::new("enter", KeepTab, context),
+        KeyBinding::new("ctrl-tab", NextTab, context),
+        KeyBinding::new(shortcut!("shift-w"), CloseTab, context),
         KeyBinding::new(shortcut!("r"), RestartSelected, context),
+        KeyBinding::new(shortcut!("d"), RestartWithDependents, context),
         KeyBinding::new(shortcut!("s"), StopOrStartSelected, context),
+        KeyBinding::new(shortcut!("o"), OpenPage, context),
         KeyBinding::new(shortcut!("shift-r"), Reload, context),
         KeyBinding::new(shortcut!("f"), Find, context),
+        KeyBinding::new(shortcut!("e"), JumpToError, context),
+        KeyBinding::new(shortcut!("c"), Copy, context),
+        KeyBinding::new(shortcut!("j"), ToggleDrawer, context),
+        KeyBinding::new("alt-up", GrowDrawer, context),
+        KeyBinding::new("alt-down", ShrinkDrawer, context),
         KeyBinding::new("escape", Leave, context),
     ]);
 }
@@ -91,13 +132,11 @@ pub fn bind_keys(cx: &mut App) {
 impl MainWindow {
     pub fn new(session: SharedSession, window: &mut Window, cx: &mut Context<Self>) -> Self {
         theme::apply(ThemeChoice::System, window, cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search output"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: text or /pattern/"));
         let subscriptions = [
             cx.subscribe(&search, Self::search_changed),
-            // Another width can move the selected service out of sight.
-            cx.observe_window_bounds(window, |this, _, _| {
-                this.services_scroll.scroll_to_item(this.model.selected_position());
-            }),
+            // Another size can move the selected service out of sight.
+            cx.observe_window_bounds(window, |this, _, _| this.must_reveal_selection = true),
             cx.observe_window_appearance(window, |this, window, cx| theme::apply(this.theme, window, cx)),
         ];
         let focus = cx.focus_handle();
@@ -115,7 +154,11 @@ impl MainWindow {
             theme: ThemeChoice::System,
             search,
             focus,
-            services_scroll: ScrollHandle::new(),
+            hovered: None,
+            map_scroll: ScrollHandle::new(),
+            must_reveal_selection: false,
+            drawer: DrawerState::Open,
+            drawer_height: drawer::first_height(window),
             log_scroll: UniformListScrollHandle::new(),
             log_offset: Pixels::ZERO,
             _refresh: cx.spawn(async move |this, cx| {
@@ -150,7 +193,7 @@ impl MainWindow {
     /// changes the offset, stops following.
     fn follow_unless_scrolled(&mut self) {
         let offset = self.log_scroll.0.borrow().base_handle.offset().y;
-        if self.is_log_at_end() {
+        if self.is_log_at_end() && self.model.marked_lines().is_none() {
             self.model.set_following(true);
         } else if offset != self.log_offset {
             self.model.set_following(false);
@@ -177,7 +220,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
         action: impl FnOnce(&mut Session, ServiceId, Instant),
     ) {
-        if let LogChoice::Service(id) = self.model.choice() {
+        if let Some(id) = self.model.selected() {
             self.change(cx, |session, now| action(session, id, now));
         }
     }
@@ -185,9 +228,38 @@ impl MainWindow {
     fn show_log(&mut self, cx: &mut Context<Self>, choose: impl FnOnce(&mut Model)) {
         choose(&mut self.model);
         self.model.refresh(&self.session.lock(), Instant::now());
-        self.services_scroll.scroll_to_item(self.model.selected_position());
         self.log_scroll.scroll_to_bottom();
         cx.notify();
+    }
+
+    fn move_selection(&mut self, cx: &mut Context<Self>, choose: impl FnOnce(&mut Model)) {
+        self.must_reveal_selection = true;
+        self.show_log(cx, choose);
+    }
+
+    fn close_active_tab(&mut self, cx: &mut Context<Self>) {
+        if let LogChoice::Service(id) = self.model.choice() {
+            self.show_log(cx, |model| model.close_tab(id));
+        }
+    }
+
+    fn keep_selected_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.model.selected() {
+            self.show_log(cx, |model| model.select(LogChoice::Service(id)));
+        }
+    }
+
+    fn jump_to_error(&mut self, cx: &mut Context<Self>) {
+        if let Some(position) = self.model.jump_to_error() {
+            self.log_scroll.scroll_to_item_strict(position, ScrollStrategy::Center);
+            cx.notify();
+        }
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.model.text_to_copy() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
     }
 
     fn search_changed(&mut self, search: Entity<InputState>, event: &InputEvent, cx: &mut Context<Self>) {
@@ -199,7 +271,10 @@ impl MainWindow {
 
     fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |search, cx| search.set_value("", window, cx));
-        self.show_log(cx, |model| model.search(""));
+        self.show_log(cx, |model| {
+            model.clear_mark();
+            model.search("");
+        });
         self.focus.focus(window, cx);
     }
 
@@ -207,59 +282,109 @@ impl MainWindow {
         self.theme = self.theme.next();
         theme::apply(self.theme, window, cx);
     }
+
+    fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drawer = DrawerState::Open;
+        self.search.update(cx, |search, cx| search.focus(window, cx));
+        cx.notify();
+    }
+
+    fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
+        self.drawer = match self.drawer {
+            DrawerState::Closed => DrawerState::Open,
+            DrawerState::Open | DrawerState::Resizing => DrawerState::Closed,
+        };
+        self.must_reveal_selection = true;
+        cx.notify();
+    }
+
+    fn resize_drawer(&mut self, height: Pixels, window: &Window, cx: &mut Context<Self>) {
+        self.drawer_height = drawer::fitting_height(height, window);
+        cx.notify();
+    }
+
+    fn drag_drawer(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drawer != DrawerState::Resizing {
+            return;
+        }
+        // The button may have been released outside of the window.
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.drawer = DrawerState::Open;
+            return;
+        }
+        self.resize_drawer(window.viewport_size().height - event.position.y, window, cx);
+    }
+
+    fn release_drawer(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.drawer == DrawerState::Resizing {
+            self.drawer = DrawerState::Open;
+            self.must_reveal_selection = true;
+            cx.notify();
+        }
+    }
 }
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = Layout::of(window);
-        let content = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .p(layout.gap())
-            .gap(layout.gap())
-            .children(self.render_messages(cx))
-            .child(self.render_detail(layout, cx))
-            .child(self.render_log(layout, window, cx));
-        let body = div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .when(layout == Layout::Narrow, |body| body.flex_col())
-            .child(match layout {
-                Layout::Wide => self.render_side_bar(cx),
-                Layout::Narrow => self.render_strip(cx),
-            })
-            .child(content);
-
-        div()
+        if self.model.is_filling(Instant::now()) {
+            window.request_animation_frame();
+        }
+        let root = div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
-            .on_action(
-                cx.listener(|this, _: &SelectPrevious, _, cx| this.show_log(cx, Model::select_previous)),
-            )
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.show_log(cx, Model::select_next)))
-            .on_action(
-                cx.listener(|this, _: &RestartSelected, _, cx| this.change_selected(cx, Session::restart)),
-            )
-            .on_action(
-                cx.listener(|this, _: &StopOrStartSelected, _, cx| this.change_selected(cx, Session::toggle)),
-            )
-            .on_action(cx.listener(|this, _: &Reload, _, cx| this.change(cx, Session::reload)))
-            .on_action(cx.listener(|this, _: &Find, window, cx| {
-                this.search.update(cx, |search, cx| search.focus(window, cx));
-            }))
-            .on_action(cx.listener(|this, _: &Leave, window, cx| this.clear_search(window, cx)))
-            .on_action(cx.listener(|this, _: &CloseWindow, _, _| this.session.request_stop()))
+            .on_mouse_move(cx.listener(Self::drag_drawer))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::release_drawer))
+            .when(self.drawer == DrawerState::Resizing, |root| root.cursor_row_resize())
+            .relative()
             .flex()
             .flex_col()
             .size_full()
             .text_size(BODY_SIZE)
             .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(self.render_toolbar(layout, cx))
-            .child(body)
+            .text_color(cx.theme().foreground);
+        handle_keys(root, cx)
+            .child(map::render_dunes(cx.theme()))
+            .child(self.render_header(layout, cx))
+            .children(self.render_messages(layout, cx))
+            .child(self.render_map(layout, window, cx))
+            .child(self.render_drawer(layout, window, cx))
     }
+}
+
+fn handle_keys(root: gpui::Div, cx: &mut Context<MainWindow>) -> gpui::Div {
+    root.on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
+        this.move_selection(cx, Model::select_previous);
+    }))
+    .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.move_selection(cx, Model::select_next)))
+    .on_action(cx.listener(|this, _: &SelectDependency, _, cx| {
+        this.move_selection(cx, Model::select_dependency);
+    }))
+    .on_action(cx.listener(|this, _: &SelectDependent, _, cx| {
+        this.move_selection(cx, Model::select_dependent);
+    }))
+    .on_action(cx.listener(|this, _: &KeepTab, _, cx| this.keep_selected_tab(cx)))
+    .on_action(cx.listener(|this, _: &NextTab, _, cx| this.move_selection(cx, Model::show_next_tab)))
+    .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))
+    .on_action(cx.listener(|this, _: &RestartSelected, _, cx| this.change_selected(cx, Session::restart)))
+    .on_action(cx.listener(|this, _: &RestartWithDependents, _, cx| {
+        this.change_selected(cx, Session::restart_with_dependents);
+    }))
+    .on_action(cx.listener(|this, _: &StopOrStartSelected, _, cx| this.change_selected(cx, Session::toggle)))
+    .on_action(cx.listener(|this, _: &OpenPage, _, cx| {
+        this.change_selected(cx, |session, id, _| session.open_in_browser(id));
+    }))
+    .on_action(cx.listener(|this, _: &Reload, _, cx| this.change(cx, Session::reload)))
+    .on_action(cx.listener(|this, _: &Find, window, cx| this.find(window, cx)))
+    .on_action(cx.listener(|this, _: &JumpToError, _, cx| this.jump_to_error(cx)))
+    .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
+    .on_action(cx.listener(|this, _: &ToggleDrawer, _, cx| this.toggle_drawer(cx)))
+    .on_action(cx.listener(|this, _: &GrowDrawer, window, cx| {
+        this.resize_drawer(this.drawer_height + DRAWER_STEP, window, cx);
+    }))
+    .on_action(cx.listener(|this, _: &ShrinkDrawer, window, cx| {
+        this.resize_drawer(this.drawer_height - DRAWER_STEP, window, cx);
+    }))
+    .on_action(cx.listener(|this, _: &Leave, window, cx| this.clear_search(window, cx)))
+    .on_action(cx.listener(|this, _: &CloseWindow, _, _| this.session.request_stop()))
 }

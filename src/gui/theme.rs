@@ -6,12 +6,11 @@ use gpui_component::{Theme, ThemeMode};
 use super::icons::AppIcon;
 use crate::supervisor::Tone;
 
-pub const TITLE_SIZE: Pixels = px(20.);
 pub const SECTION_SIZE: Pixels = px(14.);
 pub const BODY_SIZE: Pixels = px(13.);
 pub const SMALL_SIZE: Pixels = px(12.);
-pub const CONTROL_HEIGHT: Pixels = px(32.);
-pub const CARD_RADIUS: Pixels = px(10.);
+pub const CONTROL_HEIGHT: Pixels = px(28.);
+pub const NODE_RADIUS: Pixels = px(16.);
 const BUTTON_RADIUS: Pixels = px(6.);
 /// The component library writes its text at 0.875 of this size, which gives the body size.
 const LIBRARY_FONT_SIZE: Pixels = px(13. / 0.875);
@@ -63,6 +62,7 @@ impl ThemeChoice {
     }
 }
 
+/// Sand and earth, with the states in green and orange.
 struct Palette {
     ground: u32,
     surface: u32,
@@ -73,36 +73,39 @@ struct Palette {
     accent_hover: u32,
     on_accent: u32,
     success: u32,
+    finished: u32,
     warning: u32,
     error: u32,
 }
 
 const LIGHT: Palette = Palette {
-    ground: 0xF7F8FA,
-    surface: 0xFFFFFF,
-    border: 0xE4E7EC,
-    text: 0x1A1D23,
-    secondary_text: 0x667085,
-    accent: 0x3B6FF5,
-    accent_hover: 0x2F5FDB,
-    on_accent: 0xFFFFFF,
-    success: 0x16A34A,
-    warning: 0xD97706,
-    error: 0xDC2626,
+    ground: 0xF1E6D3,
+    surface: 0xFFFBF4,
+    border: 0xD9C8AB,
+    text: 0x2E2318,
+    secondary_text: 0x6E5D47,
+    accent: 0x5C4326,
+    accent_hover: 0x46321B,
+    on_accent: 0xFFFBF4,
+    success: 0x3A7A35,
+    finished: 0x2B6A85,
+    warning: 0xB4540A,
+    error: 0xB3221B,
 };
 
 const DARK: Palette = Palette {
-    ground: 0x15171C,
-    surface: 0x1D2027,
-    border: 0x2C313B,
-    text: 0xE8EAED,
-    secondary_text: 0x98A1B0,
-    accent: 0x6C93FF,
-    accent_hover: 0x86A6FF,
-    on_accent: 0x15171C,
-    success: 0x4ADE80,
-    warning: 0xFBBF24,
-    error: 0xF87171,
+    ground: 0x1C1610,
+    surface: 0x292119,
+    border: 0x463A2C,
+    text: 0xF2E8D9,
+    secondary_text: 0xB7A68E,
+    accent: 0xE4C28C,
+    accent_hover: 0xF0D3A3,
+    on_accent: 0x1C1610,
+    success: 0x86C573,
+    finished: 0x82BCD6,
+    warning: 0xF39C4F,
+    error: 0xF4786A,
 };
 
 pub fn apply(choice: ThemeChoice, window: &Window, cx: &mut App) {
@@ -117,7 +120,7 @@ pub fn apply(choice: ThemeChoice, window: &Window, cx: &mut App) {
         theme.font_size = LIBRARY_FONT_SIZE;
         theme.mono_font_size = SMALL_SIZE;
         theme.radius = BUTTON_RADIUS;
-        theme.radius_lg = CARD_RADIUS;
+        theme.radius_lg = NODE_RADIUS;
         theme.shadow = false;
         set_colors(theme, &palette);
     });
@@ -152,7 +155,7 @@ fn set_colors(theme: &mut Theme, palette: &Palette) {
     theme.list_active = accent.opacity(SELECTION_OPACITY);
     theme.success = color(palette.success);
     theme.warning = color(palette.warning);
-    theme.info = accent;
+    theme.info = color(palette.finished);
 
     theme.button = surface;
     theme.button_foreground = text;
@@ -171,7 +174,7 @@ fn set_colors(theme: &mut Theme, palette: &Palette) {
     theme.button_danger_active = error.opacity(2. * BADGE_OPACITY);
 }
 
-/// The color of cards, side bar and tool bar, which lie on the ground color.
+/// The color of the nodes and the drawer, which lie on the ground.
 pub fn surface(theme: &Theme) -> Hsla {
     theme.sidebar
 }

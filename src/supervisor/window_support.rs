@@ -2,6 +2,8 @@
 
 use std::time::Instant;
 
+use crate::config::ReadyWhen;
+
 use super::{Phase, Service, ServiceId, ServiceState, Supervisor};
 
 impl Supervisor {
@@ -27,6 +29,10 @@ impl Supervisor {
 impl Service {
     pub fn dependencies(&self) -> &[String] {
         &self.spec.depends_on
+    }
+
+    pub fn is_task(&self) -> bool {
+        self.spec.ready == ReadyWhen::Finished
     }
 
     /// Counts the starts after the first one, by the user or automatic.

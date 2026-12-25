@@ -180,7 +180,7 @@ impl Service {
 
     /// A service without a ready check that ended successfully also counts, so that
     /// a quick preparation step does not hold back the services after it.
-    pub(super) fn satisfies_dependents(&self) -> bool {
+    pub fn satisfies_dependents(&self) -> bool {
         if self.waits_for_dependents {
             return false;
         }

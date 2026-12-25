@@ -24,7 +24,11 @@ macro_rules! shortcut {
 }
 
 mod icons;
+mod log_filter;
+mod map;
 mod model;
+mod sparkline;
+mod tabs;
 mod theme;
 mod window;
 

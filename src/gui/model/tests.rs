@@ -103,9 +103,10 @@ fn shows_one_log_or_all_of_them() {
     setup.model.select_next();
     setup.model.select_next();
     setup.refresh();
-    assert_eq!(setup.model.selected_service().map(|row| row.id), Some(DB));
+    assert_eq!(setup.model.selected(), Some(DB));
     assert_eq!(setup.texts(), ["from db"]);
-    assert_eq!(setup.model.selected_position(), 2);
+    assert!(setup.model.tabs.is_preview(DB));
+    assert_eq!(setup.model.tabs.services().count(), 1, "api was only passed");
     setup.model.select_previous();
     setup.refresh();
     assert_eq!(setup.texts(), ["from api"]);
@@ -165,4 +166,120 @@ fn finds_the_longest_line() {
     }
     setup.refresh();
     assert_eq!(setup.model.longest_line(), Some(1));
+}
+
+/// `web` needs `api`, which needs `db`, which ends with an error.
+const BROKEN_CHAIN: &str = r#"
+    services.db = { command = "exit 3" , once = true }
+    services.api = { command = "sleep 600", depends_on = ["db"] }
+    services.web = { command = "sleep 600", depends_on = ["api"] }
+    services.other = { command = "sleep 600" }
+"#;
+
+fn setup_with(config: &str) -> Setup {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(CONFIG_NAME);
+    std::fs::write(&path, config).unwrap();
+    let config = config::load(&path, config::Selection::default()).unwrap_or_else(|error| panic!("{error}"));
+    let mut setup = Setup { directory, session: Session::new(config), model: Model::new() };
+    setup.refresh();
+    setup
+}
+
+impl Setup {
+    fn id(&self, name: &str) -> ServiceId {
+        self.model.rows.iter().find(|row| row.name == name).unwrap().id
+    }
+
+    fn tick_until(&mut self, condition: impl Fn(&Model) -> bool) {
+        let started = Instant::now();
+        while !condition(&self.model) {
+            assert!(started.elapsed() < Duration::from_secs(20), "condition not reached");
+            self.session.tick(Instant::now());
+            self.refresh();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[test]
+fn a_failure_spreads_along_the_arrows() {
+    let mut setup = setup_with(BROKEN_CHAIN);
+    let (db, api, other) = (setup.id("db"), setup.id("api"), setup.id("other"));
+    setup.tick_until(|model| model.row(db).unwrap().is_broken());
+    let causes: Vec<_> = ["db", "api", "web", "other"]
+        .map(|name| setup.model.row(setup.id(name)).unwrap().broken_dependency.clone())
+        .into_iter()
+        .collect();
+    assert_eq!(causes, [None, Some("db".to_string()), Some("db".to_string()), None]);
+    let now = Instant::now();
+    assert_eq!(setup.model.flow(db, now), Flow::Broken);
+    assert_eq!(setup.model.flow(api, now), Flow::Broken);
+    assert!(matches!(setup.model.flow(other, now), Flow::Filled(_)));
+    setup.session.shut_down_and_wait();
+}
+
+#[test]
+fn an_arrow_fills_once_its_service_is_ready() {
+    let mut setup = setup();
+    let now = Instant::now();
+    assert_eq!(setup.model.flow(API, now), Flow::Empty);
+    setup.session.stop(DB, now);
+    setup.session.tick(now);
+    setup.model.refresh(&setup.session, now);
+    assert_eq!(setup.model.flow(API, now), Flow::Filled(0.));
+    assert_eq!(setup.model.flow(API, now + FILL_TIME / 2), Flow::Filled(0.5));
+    assert!(setup.model.is_filling(now + FILL_TIME / 2) && !setup.model.is_filling(now + FILL_TIME));
+    assert_eq!(setup.model.flow(DB, now), Flow::Empty);
+    setup.session.shut_down_and_wait();
+}
+
+#[test]
+fn keys_follow_the_arrows() {
+    let mut setup = setup_with(BROKEN_CHAIN);
+    let selected_name =
+        |model: &Model| model.selected().and_then(|id| model.row(id)).map(|row| row.name.clone());
+    setup.model.select(LogChoice::Service(setup.id("api")));
+    setup.model.select_dependent();
+    assert_eq!(selected_name(&setup.model).as_deref(), Some("web"));
+    setup.model.select_dependent();
+    assert_eq!(selected_name(&setup.model).as_deref(), Some("web"), "nothing depends on web");
+    setup.model.select_dependency();
+    setup.model.select_dependency();
+    assert_eq!(selected_name(&setup.model).as_deref(), Some("db"));
+}
+
+#[test]
+fn jumps_from_error_to_error_and_copies_the_marked_lines() {
+    let mut setup = setup();
+    assert_eq!(setup.model.jump_to_error(), None);
+    assert_eq!(setup.model.text_to_copy(), None);
+    for text in ["error 1", "fine", "Error 2", "fine too"] {
+        setup.log(API, text);
+    }
+    setup.refresh();
+    assert_eq!(setup.model.error_count, 2);
+    let jumps = [0; 3].map(|_| setup.model.jump_to_error());
+    assert_eq!(jumps, [Some(2), Some(0), Some(2)]);
+    assert!(!setup.model.is_following());
+    assert_eq!(setup.model.text_to_copy().as_deref(), Some("api | Error 2"));
+    setup.model.extend_mark(1);
+    assert_eq!(setup.model.text_to_copy().as_deref(), Some("api | fine\napi | Error 2"));
+
+    setup.model.select(LogChoice::Service(API));
+    setup.refresh();
+    assert_eq!(setup.model.text_to_copy().as_deref(), Some("error 1\nfine\nError 2\nfine too"));
+}
+
+#[test]
+fn a_broken_pattern_keeps_the_lines_and_is_explained() {
+    let mut setup = setup();
+    setup.log(API, "one");
+    setup.model.search("/on(/");
+    setup.refresh();
+    assert!(setup.model.filter_problem().is_some());
+    assert_eq!(setup.texts(), ["one"]);
+    setup.model.search("/on|two/");
+    setup.refresh();
+    assert_eq!((setup.model.filter_problem(), setup.texts()), (None, vec!["one"]));
 }

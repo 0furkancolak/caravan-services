@@ -48,6 +48,11 @@ impl UsageHistory {
         self.samples.push_back(usage);
     }
 
+    #[cfg(feature = "gui")]
+    pub fn samples(&self) -> impl Iterator<Item = &Usage> + Clone {
+        self.samples.iter()
+    }
+
     pub fn latest(&self) -> Option<Usage> {
         self.samples.back().copied()
     }

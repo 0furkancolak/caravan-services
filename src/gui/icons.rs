@@ -10,7 +10,14 @@ macro_rules! icon_bytes {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppIcon {
-    AllServices,
+    Logo,
+    RestartWithDependents,
+    OpenPage,
+    Copy,
+    Collapse,
+    Expand,
+    History,
+    Errors,
     Start,
     Stop,
     Restart,
@@ -35,7 +42,14 @@ pub enum AppIcon {
 impl AppIcon {
     fn bytes(self) -> &'static [u8] {
         match self {
-            Self::AllServices => icon_bytes!("layers"),
+            Self::Logo => icon_bytes!("route"),
+            Self::RestartWithDependents => icon_bytes!("workflow"),
+            Self::OpenPage => icon_bytes!("globe"),
+            Self::Copy => icon_bytes!("copy"),
+            Self::Collapse => icon_bytes!("chevron-down"),
+            Self::Expand => icon_bytes!("chevron-up"),
+            Self::History => icon_bytes!("clock"),
+            Self::Errors => icon_bytes!("bug"),
             Self::Start => icon_bytes!("play"),
             Self::Stop => icon_bytes!("square"),
             Self::Restart => icon_bytes!("rotate-cw"),
