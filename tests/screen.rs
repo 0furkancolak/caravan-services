@@ -136,6 +136,37 @@ fn a_restart_with_dependents_leaves_no_process_behind() {
     assert_all_gone(&all);
 }
 
+#[test]
+fn a_restart_through_a_finished_task_leaves_no_process_behind() {
+    let project = Project::new(
+        r#"
+        [services.db]
+        command = "echo $$ >> db-ids; sleep 600 & echo $! >> db-ids; wait"
+
+        [services.migrate]
+        command = "echo $$ >> migrate-ids"
+        once = true
+        depends_on = ["db"]
+
+        [services.api]
+        command = "echo $$ >> api-ids; sleep 600 & echo $! >> api-ids; wait"
+        depends_on = ["migrate"]
+        "#,
+    );
+    let mut screen = Screen::open(&project);
+    let mut first = project.wait_for_ids("api-ids", 2);
+    first.extend(project.wait_for_ids("db-ids", 2));
+
+    screen.press(b"D");
+    let mut all = project.wait_for_ids("api-ids", 4);
+    all.extend(project.wait_for_ids("db-ids", 4));
+    all.extend(project.wait_for_ids("migrate-ids", 2));
+    assert_all_gone(&first);
+    screen.press(b"q");
+    assert!(wait_for_exit(&mut screen.child).success());
+    assert_all_gone(&all);
+}
+
 fn assert_stops_everything(stop: impl FnOnce(&mut Screen)) {
     let project = Project::new(CONFIG);
     let mut screen = Screen::open(&project);

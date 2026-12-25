@@ -56,8 +56,7 @@ impl Supervisor {
 }
 
 fn change_service(service: &mut Service, spec: ServiceSpec, now: Instant) {
-    let stopped_by_user = !service.is_removed
-        && matches!(service.state, ServiceState::Stopped | ServiceState::Stopping(AfterStop::StayStopped));
+    let stopped_by_user = !service.is_removed && service.is_stopped_by_user();
     service.is_removed = false;
     service.spec = spec;
     service.watcher = None;

@@ -143,6 +143,10 @@ impl Service {
         }
     }
 
+    pub(super) fn is_stopped_by_user(&self) -> bool {
+        matches!(self.state, ServiceState::Stopped | ServiceState::Stopping(AfterStop::StayStopped))
+    }
+
     pub(super) fn wait_to_start(&mut self) {
         self.state = ServiceState::Waiting;
         self.announced_wait.clear();

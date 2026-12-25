@@ -15,7 +15,7 @@ Projenin servislerini birlikte çalıştırır.
 - Repeat the ready check while a service runs (`health_interval_secs`). A service that no longer answers is restarted with `restart = "on-failure"`, and marked otherwise.
 - More settings, all optional, so that old config files keep working: `env_file`, `groups`, `watch` (restart after a file change) and `url` (open in the browser).
 - `--only` and `--group` start a part of the services with everything they depend on. `check` shows the start order, `init` writes a sample.
-- Restart one service together with the running services that depend on it.
+- Restart one service together with everything that depends on it, also through finished one-off jobs, which run again. Services that the user stopped stay stopped.
 - Measure CPU and memory of each process group. Name the process that holds a busy port. Keep a history of starts, failures and restarts.
 - `--log-dir` writes the output to files of a limited size. The plain mode colors the names on a terminal and reads the config again on `SIGUSR1`.
 - Test every way to restart for processes that stay behind. Never show commands or environment values.

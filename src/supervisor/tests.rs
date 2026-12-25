@@ -535,3 +535,64 @@ fn a_restart_with_dependents_goes_through_the_order_of_a_shutdown() {
     supervisor.shut_down_and_wait();
     assert!(supervisor.is_idle());
 }
+
+/// `db` <- `migrate`, a finished task <- `api`, and `site`, which only needs `db`.
+fn chain_through_a_task() -> Supervisor {
+    let mut migrate = spec("migrate", "true", &["db"]);
+    migrate.ready = ReadyWhen::Finished;
+    let slow_to_stop = "trap 'sleep 0.3; exit 0' TERM; sleep 600 & wait";
+    let mut supervisor = Supervisor::new(vec![
+        spec("db", "sleep 600", &[]),
+        migrate,
+        spec("api", slow_to_stop, &["migrate"]),
+        spec("site", "sleep 600", &["db"]),
+    ]);
+    tick_until(&mut supervisor, |supervisor| {
+        [2, 3].iter().all(|index| state(supervisor, *index) == &ServiceState::Running)
+    });
+    supervisor
+}
+
+#[test]
+fn a_restart_with_dependents_goes_through_a_finished_task() {
+    let mut supervisor = chain_through_a_task();
+    let first: Vec<_> = (0..4).map(|index| process_id(&supervisor, index)).collect();
+    supervisor.restart_with_dependents(ServiceId(0), Instant::now());
+    let mut log = Vec::new();
+    let started = Instant::now();
+    while log.iter().filter(|(_, text): &&(String, String)| text.starts_with("started")).count() < 4 {
+        assert!(started.elapsed() < TEST_TIMEOUT, "{log:?}");
+        let entries = supervisor.tick(Instant::now());
+        log.extend(entries.into_iter().map(|entry| (entry.name.to_string(), entry.text)));
+        let api_is_old = process_id(&supervisor, 2) == first[2];
+        assert!(!api_is_old || process_id(&supervisor, 0) == first[0], "api must stop before db");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let starts: Vec<&str> =
+        log.iter().filter(|(_, text)| text.starts_with("started")).map(|(name, _)| name.as_str()).collect();
+    let position = |name| starts.iter().position(|started| *started == name).unwrap();
+    assert!(position("db") < position("migrate") && position("migrate") < position("api"), "{log:?}");
+    assert!([0, 2, 3].iter().all(|index| process_id(&supervisor, *index) != first[*index]));
+    supervisor.shut_down_and_wait();
+    assert!(supervisor.is_idle());
+}
+
+#[test]
+fn a_restart_with_dependents_leaves_services_alone_that_the_user_has_stopped() {
+    let mut supervisor = chain_through_a_task();
+    supervisor.stop(ServiceId(2), Instant::now());
+    let first_db = process_id(&supervisor, 0);
+    supervisor.restart_with_dependents(ServiceId(0), Instant::now());
+    tick_until(&mut supervisor, |supervisor| {
+        process_id(supervisor, 0) != first_db
+            && state(supervisor, 1) == &ServiceState::Exited
+            && state(supervisor, 2) == &ServiceState::Stopped
+            && state(supervisor, 3) == &ServiceState::Running
+    });
+    for _ in 0..20 {
+        supervisor.tick(Instant::now());
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(state(&supervisor, 2), &ServiceState::Stopped);
+    supervisor.shut_down_and_wait();
+}

@@ -38,7 +38,7 @@ caravan-services --log-dir logs        # çıktıları logs/api.log gibi dosyala
 | `a` | Bütün servislerin logunu birlikte gösterir |
 | `h` | Olay geçmişini gösterir: ne başladı, çöktü, yeniden başladı |
 | `r` | Seçili servisi yeniden başlatır |
-| `D` | Seçili servisi, ona bağımlı çalışan servislerle birlikte yeniden başlatır |
+| `D` | Seçili servisi, ona doğrudan veya dolaylı bağımlı olanlarla birlikte yeniden başlatır |
 | `o` | Servisin sayfasını tarayıcıda açar |
 | `s` | Seçili servisi durdurur, duruyorsa başlatır |
 | `R` | Yapılandırma dosyasını yeniden okur |
@@ -154,7 +154,7 @@ depends_on = ["migrate"]
 - **Yeniden deneme:** `restart = "on-failure"` ile bekleme 1, 2, 4, 8, 16 saniye diye artar ve 30 saniyede kalır. 10 denemeden sonra servis hatalı sayılır. 60 saniye ayakta kalan servis için sayaç sıfırlanır. Elle durdurulan servis kendiliğinden başlamaz.
 - **Sağlık:** Yinelenen denetim art arda 3 kez başarısız olursa servis `degraded` olur. `restart = "on-failure"` varsa yeniden başlatılır, yoksa yanıt verince kendiliğinden `running` durumuna döner.
 - **Dosya izleme:** İzlenen dosyaların adı, boyutu ve değişme zamanı yarım saniyede bir denetlenir. Değişiklik yarım saniye durulunca servis bir kez yeniden başlar. Gizli dosyalar ile `target`, `node_modules` ve `__pycache__` dizinleri atlanır.
-- **Bağımlılarla yeniden başlatma:** Önce bağımlılar kapanır, sonra servisin kendisi, ardından hepsi başlatma sırasıyla yeniden başlar.
+- **Bağımlılarla yeniden başlatma:** Önce bağımlılar kapanır, sonra servisin kendisi, ardından hepsi başlatma sırasıyla yeniden başlar. Zincir bitmiş `once` işlerinden de geçer ve **bu işler yeniden çalışır**, çünkü yaptıkları iş eski servisle birlikte kaybolmuş olabilir (örneğin geçici bir veritabanındaki tablolar). Bu yüzden `once` komutları yinelenmeye uygun olmalıdır. Uygun olmayan bir iş varsa servisi `r` ile tek başına yeniden başlatabilirsiniz. Hata vermiş bağımlılar da yeniden denenir, elle durdurulan servisler başlatılmaz.
 - **Hazırlık komutu:** Ayrı bir "önce çalıştır" alanı yoktur. `once = true` olan bir servis aynı işi görür, üstelik kendi logu, durumu ve zaman sınırı olur ve birden çok servis onu bekleyebilir.
 - **Dolu port:** Port başka bir programdaysa adı ve süreç numarası yazılır: `port 5432 is already in use by postgres (process 812)`.
 - **Kaynak kullanımı:** CPU ve bellek iki saniyede bir, servisin bütün süreç grubu için toplanır. %100, bir çekirdeğin tamamıdır.

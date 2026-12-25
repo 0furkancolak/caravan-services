@@ -414,14 +414,17 @@ impl Supervisor {
         }
     }
 
-    /// Restarts a service together with the running services that need it. They stop in the
-    /// order of a shutdown, and start again when their dependencies are ready.
+    /// Restarts a service together with everything that needs it, except what the user has
+    /// stopped. They stop in the order of a shutdown, and start again when their dependencies
+    /// are ready. A finished task runs again, because its result may have gone with the old service.
     pub fn restart_with_dependents(&mut self, id: ServiceId, now: Instant) {
         let Some(index) = self.controllable(id) else { return };
         let mut names = vec![self.services[index].spec.name.clone()];
         // In start order, every dependent comes after the services it needs.
         for service in &self.services[index + 1..] {
-            if service.is_active() && service.spec.depends_on.iter().any(|name| names.contains(name)) {
+            if !service.is_stopped_by_user()
+                && service.spec.depends_on.iter().any(|name| names.contains(name))
+            {
                 names.push(service.spec.name.clone());
             }
         }
@@ -436,8 +439,9 @@ impl Supervisor {
             let service = &self.services[index];
             let name = &service.spec.name;
             let blocks = |other: &Service| {
-                let is_going = other.waits_for_dependents || matches!(other.state, ServiceState::Stopping(_));
-                is_going && other.process.is_some() && other.spec.depends_on.contains(name)
+                // Also without a process of its own, it passes on the wait for its dependents.
+                let is_stopping = matches!(other.state, ServiceState::Stopping(_)) && other.process.is_some();
+                (other.waits_for_dependents || is_stopping) && other.spec.depends_on.contains(name)
             };
             if service.waits_for_dependents && !self.services.iter().any(blocks) {
                 let id = service.id;
