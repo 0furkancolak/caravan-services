@@ -20,6 +20,7 @@ Projenin servislerini birlikte çalıştırır.
 - `--log-dir` writes the output to files of a limited size. The plain mode colors the names on a terminal and reads the config again on `SIGUSR1`.
 - Test every way to restart for processes that stay behind. Never show commands or environment values.
 - A GPUI window behind the `gui` feature, opened with `--gui`: services with state, port and uptime, process id, dependencies and restart count, buttons to start, stop and restart one or all of them, the log of one or all services, log search. It is a live map: services are nodes in layers, dependencies are arrows that fill during the start and show where a failure spreads. Logs are in a drawer with an adjustable height and several tabs, with a filter by text or pattern, a jump to errors and copying. A line on a single edge is never combined with rounded corners. It has its own look, in light and dark, wide and narrow, and works with the keyboard. It shares its logic with the terminal screen. Test that no process is left behind however the window closes.
+- Ready for a public release: a logo, a license, an English README, and `packaging/package.sh`, whose program holds no path of the computer that built it. A double click on the macOS application, or `--choose`, asks for the config file and runs nothing before the user has seen its services and confirmed them. A program that is missing from `PATH` is explained.
 
 ## Done
 
