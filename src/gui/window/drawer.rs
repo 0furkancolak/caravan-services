@@ -53,7 +53,6 @@ impl MainWindow {
             .flex_none()
             .h(height)
             .overflow_hidden()
-            .rounded_t(px(16.))
             .border_t_1()
             .border_color(theme.border)
             .bg(surface(theme))
