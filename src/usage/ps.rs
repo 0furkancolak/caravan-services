@@ -5,10 +5,13 @@ use std::process::{Command, Stdio};
 
 use super::Usage;
 
-#[derive(Default)]
 pub struct Sampler;
 
 impl Sampler {
+    pub fn new() -> Self {
+        Self
+    }
+
     pub fn sample(&mut self, groups: &[u32]) -> BTreeMap<u32, Usage> {
         let output = Command::new("ps")
             .args(["-axo", "pgid=,rss=,pcpu="])

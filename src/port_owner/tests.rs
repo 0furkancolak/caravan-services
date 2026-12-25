@@ -2,9 +2,6 @@ use std::net::{Ipv4Addr, TcpListener};
 
 use super::*;
 
-#[path = "lsof.rs"]
-mod lsof;
-
 #[test]
 fn names_this_process_as_the_owner_of_its_port() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

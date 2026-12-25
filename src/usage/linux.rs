@@ -13,13 +13,16 @@ const GROUP: usize = 2;
 const USER_TIME: usize = 11;
 const SYSTEM_TIME: usize = 12;
 
-#[derive(Default)]
 pub struct Sampler {
     /// Ticks used by each process at the last sample, and when that was.
     previous: Option<(Instant, BTreeMap<u32, u64>)>,
 }
 
 impl Sampler {
+    pub fn new() -> Self {
+        Self { previous: None }
+    }
+
     pub fn sample(&mut self, groups: &[u32]) -> BTreeMap<u32, Usage> {
         let now = Instant::now();
         let mut usage: BTreeMap<u32, Usage> = groups.iter().map(|group| (*group, Usage::default())).collect();

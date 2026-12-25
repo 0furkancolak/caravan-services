@@ -8,11 +8,15 @@ use std::thread;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
-#[path = "usage/linux.rs"]
-mod platform;
+mod linux;
+/// The tests read its answers on Linux too.
+#[cfg(any(test, not(target_os = "linux")))]
+mod ps;
+#[cfg(target_os = "linux")]
+use linux as platform;
 #[cfg(not(target_os = "linux"))]
-#[path = "usage/ps.rs"]
-mod platform;
+use ps as platform;
+
 #[cfg(test)]
 mod tests;
 
@@ -98,7 +102,7 @@ impl UsageMeter {
 }
 
 fn measure(board: &Mutex<Board>, is_dropped: &Receiver<()>) {
-    let mut sampler = platform::Sampler::default();
+    let mut sampler = platform::Sampler::new();
     while is_dropped.recv_timeout(SAMPLE_INTERVAL) == Err(RecvTimeoutError::Timeout) {
         let groups = lock(board).groups.clone();
         let usage = sampler.sample(&groups);

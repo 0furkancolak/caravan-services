@@ -3,11 +3,15 @@
 use std::fmt;
 
 #[cfg(target_os = "linux")]
-#[path = "port_owner/linux.rs"]
-mod platform;
+mod linux;
+/// The tests read its answers on Linux too.
+#[cfg(any(test, not(target_os = "linux")))]
+mod lsof;
+#[cfg(target_os = "linux")]
+use linux as platform;
 #[cfg(not(target_os = "linux"))]
-#[path = "port_owner/lsof.rs"]
-mod platform;
+use lsof as platform;
+
 #[cfg(test)]
 mod tests;
 

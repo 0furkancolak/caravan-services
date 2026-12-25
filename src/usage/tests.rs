@@ -3,19 +3,16 @@ use std::process::Command;
 
 use super::*;
 
-#[path = "ps.rs"]
-mod ps;
-
 #[test]
 fn measures_a_whole_process_group() {
     let script = "sh -c 'while true; do :; done' & wait";
     let mut child = Command::new("/bin/sh").args(["-c", script]).process_group(0).spawn().unwrap();
     let group = child.id();
-    let mut sampler = platform::Sampler::default();
+    let mut sampler = platform::Sampler::new();
     sampler.sample(&[group]);
     thread::sleep(Duration::from_millis(500));
     let usage = sampler.sample(&[group])[&group];
-    let by_ps = ps::Sampler.sample(&[group])[&group];
+    let by_ps = ps::Sampler::new().sample(&[group])[&group];
     nix::sys::signal::killpg(nix::unistd::Pid::from_raw(group.cast_signed()), nix::sys::signal::SIGKILL)
         .unwrap();
     child.wait().unwrap();
