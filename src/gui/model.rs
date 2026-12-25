@@ -1,32 +1,30 @@
 //! What the window shows, worked out without any drawing.
 
-use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::log_filter::{LogFilter, looks_like_error};
-use super::map::{Stop, reading_order};
-use super::tabs::Tabs;
 use crate::log_buffer::{LogBuffer, LogLine};
 use crate::session::{LogChoice, Notice, Session, format_uptime};
-use crate::supervisor::{Service, ServiceId, ServiceState, Tone};
-use crate::usage::UsageHistory;
+use crate::supervisor::{Service, ServiceId, ServiceState};
+use crate::usage::{Usage, UsageHistory};
 
 #[cfg(test)]
 mod tests;
 
-/// How long an arrow takes to fill once the service at its start is ready.
-const FILL_TIME: Duration = Duration::from_millis(700);
+const BYTES_PER_MEGABYTE: f32 = 1024. * 1024.;
+const MEGABYTES_PER_GIGABYTE: f32 = 1024.;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServiceRow {
     pub id: ServiceId,
     pub name: String,
-    pub state: &'static str,
-    pub tone: Tone,
-    pub icon: StateIcon,
-    /// Why the service has failed.
-    pub problem: Option<String>,
+    pub condition: Condition,
+    /// Why the service is not running, or what is wrong with it.
+    pub explanation: Option<String>,
+    pub health: Health,
+    /// What is asked to find out whether the service works, and how often.
+    pub check: String,
     /// The broken service that this one needs, directly or through others.
     pub broken_dependency: Option<String>,
     pub port: Option<u16>,
@@ -38,39 +36,42 @@ pub struct ServiceRow {
     pub restart_count: u32,
     /// Decides between a stop and a start button.
     pub is_active: bool,
-    /// The services that depend on this one may start.
-    pub is_ready: bool,
-    pub kind: ServiceKind,
 }
 
+/// The state of a service without its details.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServiceKind {
-    LongRunning,
-    /// Ends by itself, as a migration does.
-    Task,
-}
-
-/// Tells the states apart without their color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StateIcon {
-    Running,
-    Busy,
+pub enum Condition {
     Waiting,
-    Finished,
-    Failed,
+    Starting,
+    Running,
     Degraded,
+    Stopping,
+    Exited,
+    Retrying,
+    Failed,
     Stopped,
 }
 
-/// What an arrow of the map shows.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Flow {
-    /// The service at the start is not ready.
-    Empty,
-    /// Filled up to this share.
-    Filled(f32),
-    /// Leads from a broken service to one that needs it.
-    Broken,
+/// The answer to the last check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Health {
+    /// Nothing runs that could be checked.
+    Unknown,
+    NotChecked,
+    NotReadyYet,
+    /// Asked only once, at the start.
+    ReadyAtStart,
+    Healthy,
+    NoAnswer,
+}
+
+/// Which log is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogScope {
+    Selected,
+    All,
+    /// Starts, failures and restarts, without the output of the services.
+    Events,
 }
 
 pub struct Model {
@@ -81,17 +82,16 @@ pub struct Model {
     pub notice: Option<Notice>,
     /// The program is about to end.
     pub is_stopping: bool,
-    pub tabs: Tabs,
     takes_orders: bool,
     /// Orders by key go to this service, whichever log is open.
     selected: Option<ServiceId>,
+    scope: LogScope,
     filter: LogFilter,
     filter_problem: Option<&'static str>,
     /// While the user reads older lines, the log on the screen stands still.
     is_following: bool,
     marked: Option<MarkedLines>,
     shown: Option<ShownLog>,
-    ready_since: BTreeMap<ServiceId, Instant>,
 }
 
 /// Lines that the user has marked, as positions in the shown log.
@@ -117,15 +117,14 @@ impl Model {
             error_count: 0,
             notice: None,
             is_stopping: false,
-            tabs: Tabs::new(),
             takes_orders: true,
             selected: None,
+            scope: LogScope::Selected,
             filter: LogFilter::default(),
             filter_problem: None,
             is_following: true,
             marked: None,
             shown: None,
-            ready_since: BTreeMap::new(),
         }
     }
 
@@ -135,47 +134,20 @@ impl Model {
         has_changed |= replace(&mut self.notice, session.notice().cloned());
         has_changed |= replace(&mut self.is_stopping, session.is_shutting_down());
         has_changed |= replace(&mut self.takes_orders, session.takes_orders());
-        self.remember_ready_services(now);
-        self.selected = self.selected.filter(|id| session.service(*id).is_some());
-        let active = self.tabs.active();
-        self.tabs.close_missing(|id| session.service(id).is_some());
-        if self.tabs.active() != active {
+        let is_known = self.selected.is_some_and(|id| session.service(id).is_some());
+        if !is_known {
+            self.selected = self.rows.first().map(|row| row.id);
             self.look_at_new_log();
         }
-        if let Some(log) = session.log(self.tabs.active()) {
+        if let Some(log) = session.log(self.choice()) {
             has_changed |= self.refresh_lines(log);
         }
-        has_changed || self.is_filling(now)
-    }
-
-    fn remember_ready_services(&mut self, now: Instant) {
-        let ready: Vec<ServiceId> = self.rows.iter().filter(|row| row.is_ready).map(|row| row.id).collect();
-        self.ready_since.retain(|id, _| ready.contains(id));
-        for id in ready {
-            self.ready_since.entry(id).or_insert(now);
-        }
-    }
-
-    /// Whether some arrow is still on its way.
-    pub fn is_filling(&self, now: Instant) -> bool {
-        self.ready_since.values().any(|since| now.saturating_duration_since(*since) < FILL_TIME)
-    }
-
-    pub fn flow(&self, from: ServiceId, now: Instant) -> Flow {
-        let is_broken = self.row(from).is_some_and(|row| row.is_broken() || row.broken_dependency.is_some());
-        match self.ready_since.get(&from) {
-            _ if is_broken => Flow::Broken,
-            Some(since) => {
-                let elapsed = now.saturating_duration_since(*since).as_secs_f32();
-                Flow::Filled((elapsed / FILL_TIME.as_secs_f32()).min(1.))
-            }
-            None => Flow::Empty,
-        }
+        has_changed
     }
 
     fn refresh_lines(&mut self, log: &LogBuffer) -> bool {
         let next_number = log.first_number() + log.lines().len() as u64;
-        let choice = self.tabs.active();
+        let choice = self.choice();
         let latest = ShownLog { choice, query: self.filter.query().to_string(), next_number };
         let is_same_view = self
             .shown
@@ -197,7 +169,7 @@ impl Model {
     }
 
     pub fn can_start_all(&self) -> bool {
-        self.rows.iter().any(|row| matches!(row.icon, StateIcon::Stopped | StateIcon::Failed))
+        self.rows.iter().any(|row| matches!(row.condition, Condition::Stopped | Condition::Failed))
     }
 
     pub fn can_stop_all(&self) -> bool {
@@ -205,59 +177,65 @@ impl Model {
     }
 
     pub fn running_count(&self) -> usize {
-        self.rows.iter().filter(|row| row.tone == Tone::Good).count()
+        self.rows.iter().filter(|row| row.condition == Condition::Running).count()
     }
 
     pub fn row(&self, id: ServiceId) -> Option<&ServiceRow> {
         self.rows.iter().find(|row| row.id == id)
     }
 
-    pub fn has_dependents(&self, id: ServiceId) -> bool {
-        let Some(row) = self.row(id) else { return false };
-        self.rows.iter().any(|other| other.dependencies.contains(&row.name))
+    pub fn total_usage(&self) -> Usage {
+        let latest = self.rows.iter().filter_map(|row| row.usage.latest());
+        latest.fold(Usage::default(), |sum, usage| Usage {
+            cpu_percent: sum.cpu_percent + usage.cpu_percent,
+            memory_bytes: sum.memory_bytes + usage.memory_bytes,
+        })
     }
 
-    /// The services as the map needs them.
-    pub fn stops(&self) -> Vec<Stop> {
-        let id_of = |name: &String| self.rows.iter().find(|row| row.name == *name).map(|row| row.id);
-        let stop = |row: &ServiceRow| Stop {
-            id: row.id,
-            dependencies: row.dependencies.iter().filter_map(id_of).collect(),
-        };
-        self.rows.iter().map(stop).collect()
+    /// Of all services in the last minutes, so that their charts can share one scale.
+    pub fn highest_cpu(&self) -> f32 {
+        let samples = self.rows.iter().flat_map(|row| row.usage.samples());
+        samples.map(|usage| usage.cpu_percent).fold(0., f32::max)
     }
 
     pub fn choice(&self) -> LogChoice {
-        self.tabs.active()
+        match (self.scope, self.selected) {
+            (LogScope::Selected, Some(id)) => LogChoice::Service(id),
+            (LogScope::Selected, None) | (LogScope::All, _) => LogChoice::All,
+            (LogScope::Events, _) => LogChoice::History,
+        }
+    }
+
+    pub fn scope(&self) -> LogScope {
+        self.scope
     }
 
     pub fn selected(&self) -> Option<ServiceId> {
         self.selected
     }
 
-    /// Opens a log in a tab that stays.
-    pub fn select(&mut self, choice: LogChoice) {
-        match choice {
-            LogChoice::Service(id) => {
-                self.selected = Some(id);
-                self.tabs.keep(id);
-            }
-            LogChoice::All | LogChoice::History => self.tabs.show(choice),
-        }
+    /// Where the selected service stands in the list.
+    pub fn selected_position(&self) -> Option<usize> {
+        self.rows.iter().position(|row| Some(row.id) == self.selected)
+    }
+
+    /// Also opens the log of the service.
+    pub fn select(&mut self, id: ServiceId) {
+        self.selected = Some(id);
+        self.show(LogScope::Selected);
+    }
+
+    pub fn show(&mut self, scope: LogScope) {
+        self.scope = scope;
         self.look_at_new_log();
     }
 
-    pub fn close_tab(&mut self, id: ServiceId) {
-        self.tabs.close(id);
-        self.look_at_new_log();
-    }
-
-    pub fn show_next_tab(&mut self) {
-        self.tabs.show_next();
-        if let LogChoice::Service(id) = self.tabs.active() {
-            self.selected = Some(id);
-        }
-        self.look_at_new_log();
+    pub fn show_next_log(&mut self) {
+        self.show(match self.scope {
+            LogScope::Selected => LogScope::All,
+            LogScope::All => LogScope::Events,
+            LogScope::Events => LogScope::Selected,
+        });
     }
 
     fn look_at_new_log(&mut self) {
@@ -265,41 +243,30 @@ impl Model {
         self.marked = None;
     }
 
-    /// Goes through the layers of the map, and through the services of each one.
     pub fn select_previous(&mut self) {
-        self.walk(|position| position.checked_sub(1));
+        self.select_at(self.selected_position().and_then(|position| position.checked_sub(1)));
     }
 
     pub fn select_next(&mut self) {
-        self.walk(|position| Some(position + 1));
+        self.select_at(self.selected_position().map(|position| position + 1));
     }
 
-    fn walk(&mut self, step: impl Fn(usize) -> Option<usize>) {
-        let order = reading_order(&self.stops());
-        let position = order.iter().position(|id| Some(*id) == self.selected);
-        let next = position.map_or(Some(0), step).and_then(|position| order.get(position));
-        self.pass(next.copied());
-    }
-
-    /// Goes against the first arrow that leads to the selected service.
-    pub fn select_dependency(&mut self) {
-        let stops = self.stops();
-        let selected = stops.iter().find(|stop| Some(stop.id) == self.selected);
-        self.pass(selected.and_then(|stop| stop.dependencies.first().copied()));
-    }
-
-    pub fn select_dependent(&mut self) {
-        let Some(selected) = self.selected else { return self.select_next() };
-        let stops = self.stops();
-        self.pass(stops.iter().find(|stop| stop.dependencies.contains(&selected)).map(|stop| stop.id));
-    }
-
-    fn pass(&mut self, id: Option<ServiceId>) {
-        if let Some(id) = id {
-            self.selected = Some(id);
-            self.tabs.preview(id);
-            self.look_at_new_log();
+    fn select_at(&mut self, position: Option<usize>) {
+        if let Some(row) = position.and_then(|position| self.rows.get(position)) {
+            self.select(row.id);
         }
+    }
+
+    /// The first service that the selected one needs.
+    pub fn select_dependency(&mut self) {
+        let Some(row) = self.selected.and_then(|id| self.row(id)) else { return };
+        self.select_at(self.rows.iter().position(|other| row.dependencies.contains(&other.name)));
+    }
+
+    /// The first service that needs the selected one.
+    pub fn select_dependent(&mut self) {
+        let Some(row) = self.selected.and_then(|id| self.row(id)) else { return };
+        self.select_at(self.rows.iter().position(|other| other.dependencies.contains(&row.name)));
     }
 
     /// A pattern that is not valid leaves the lines as they are.
@@ -385,7 +352,7 @@ impl Model {
 impl ServiceRow {
     /// Also while it waits for the next attempt.
     pub fn is_broken(&self) -> bool {
-        self.tone == Tone::Bad || self.problem.is_some()
+        matches!(self.condition, Condition::Failed | Condition::Degraded | Condition::Retrying)
     }
 }
 
@@ -407,20 +374,23 @@ fn rows(session: &Session, now: Instant) -> Vec<ServiceRow> {
                 if other.is_broken() { Some(other.name.clone()) } else { other.broken_dependency.clone() }
             });
         }
+        if row.condition == Condition::Waiting {
+            row.explanation = Some(describe_wait(&row, session));
+        }
         rows.push(row);
     }
     rows
 }
 
 fn row(service: &Service, usage: UsageHistory, now: Instant) -> ServiceRow {
-    let state = service.state();
+    let condition = Condition::of(service.state());
     ServiceRow {
         id: service.id(),
         name: service.name().to_string(),
-        state: state.label(),
-        tone: state.tone(),
-        icon: state_icon(state),
-        problem: state.problem().map(str::to_string),
+        condition,
+        explanation: explanation(service, now),
+        health: health(service, condition),
+        check: describe_check(service),
         broken_dependency: None,
         port: service.port(),
         has_page: service.url().is_some(),
@@ -430,21 +400,110 @@ fn row(service: &Service, usage: UsageHistory, now: Instant) -> ServiceRow {
         dependencies: service.dependencies().to_vec(),
         restart_count: service.restart_count(),
         is_active: service.is_active(),
-        is_ready: service.satisfies_dependents(),
-        kind: if service.is_task() { ServiceKind::Task } else { ServiceKind::LongRunning },
     }
 }
 
-fn state_icon(state: &ServiceState) -> StateIcon {
-    match state {
-        ServiceState::Running => StateIcon::Running,
-        ServiceState::Waiting => StateIcon::Waiting,
-        ServiceState::Starting { .. } | ServiceState::Stopping(_) | ServiceState::Retrying { .. } => {
-            StateIcon::Busy
+fn describe_wait(row: &ServiceRow, session: &Session) -> String {
+    if let Some(broken) = &row.broken_dependency {
+        return format!("held back by {broken}, which has a problem");
+    }
+    let is_missing = |name: &&str| {
+        let mut services = session.services().iter();
+        services.any(|service| service.name() == *name && !service.satisfies_dependents())
+    };
+    let missing: Vec<&str> = row.dependencies.iter().map(String::as_str).filter(is_missing).collect();
+    if missing.is_empty() {
+        "about to start".to_string()
+    } else {
+        format!("waits for {}", missing.join(", "))
+    }
+}
+
+fn explanation(service: &Service, now: Instant) -> Option<String> {
+    match service.state() {
+        ServiceState::Failed(reason) => Some(reason.clone()),
+        ServiceState::Retrying { at, reason } => {
+            let seconds = at.saturating_duration_since(now).as_secs() + 1;
+            Some(format!("{reason}, starts again in {seconds} s"))
         }
-        ServiceState::Exited => StateIcon::Finished,
-        ServiceState::Failed(_) => StateIcon::Failed,
-        ServiceState::Degraded => StateIcon::Degraded,
-        ServiceState::Stopped => StateIcon::Stopped,
+        ServiceState::Degraded => Some(format!("{} no longer answers", service.check()?)),
+        _ => None,
+    }
+}
+
+fn health(service: &Service, condition: Condition) -> Health {
+    let is_checked = service.check().is_some();
+    match condition {
+        Condition::Running | Condition::Stopping | Condition::Starting if !is_checked => Health::NotChecked,
+        Condition::Starting => Health::NotReadyYet,
+        Condition::Running if service.health_interval().is_some() => Health::Healthy,
+        Condition::Running => Health::ReadyAtStart,
+        Condition::Degraded => Health::NoAnswer,
+        _ => Health::Unknown,
+    }
+}
+
+fn describe_check(service: &Service) -> String {
+    match (service.check(), service.health_interval()) {
+        (Some(check), Some(interval)) => format!("{check}, every {} s", interval.as_secs()),
+        (Some(check), None) => format!("{check}, at the start"),
+        (None, _) if service.is_task() => "None, runs once".to_string(),
+        (None, _) => "None".to_string(),
+    }
+}
+
+impl Condition {
+    fn of(state: &ServiceState) -> Self {
+        match state {
+            ServiceState::Waiting => Self::Waiting,
+            ServiceState::Starting { .. } => Self::Starting,
+            ServiceState::Running => Self::Running,
+            ServiceState::Degraded => Self::Degraded,
+            ServiceState::Stopping(_) => Self::Stopping,
+            ServiceState::Exited => Self::Exited,
+            ServiceState::Retrying { .. } => Self::Retrying,
+            ServiceState::Failed(_) => Self::Failed,
+            ServiceState::Stopped => Self::Stopped,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Waiting => "Waiting",
+            Self::Starting => "Starting",
+            Self::Running => "Running",
+            Self::Degraded => "Degraded",
+            Self::Stopping => "Stopping",
+            Self::Exited => "Finished",
+            Self::Retrying => "Retrying",
+            Self::Failed => "Failed",
+            Self::Stopped => "Stopped",
+        }
+    }
+}
+
+impl Health {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "",
+            Self::NotChecked => "Not checked",
+            Self::NotReadyYet => "Not ready yet",
+            Self::ReadyAtStart => "Ready at start",
+            Self::Healthy => "Healthy",
+            Self::NoAnswer => "No answer",
+        }
+    }
+}
+
+pub fn cpu_text(percent: f32) -> String {
+    format!("{percent:.0}%")
+}
+
+pub fn memory_text(bytes: u64) -> String {
+    let megabytes = bytes as f32 / BYTES_PER_MEGABYTE;
+    if megabytes < MEGABYTES_PER_GIGABYTE {
+        format!("{megabytes:.0} MB")
+    } else {
+        format!("{:.1} GB", megabytes / MEGABYTES_PER_GIGABYTE)
     }
 }

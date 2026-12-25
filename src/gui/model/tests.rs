@@ -52,7 +52,7 @@ impl Setup {
 fn rows_show_what_is_known_about_a_service() {
     let mut setup = setup();
     let [api, db] = &setup.model.rows[..] else { panic!("two rows expected") };
-    assert_eq!((api.name.as_str(), api.state, api.icon), ("api", "waiting", StateIcon::Waiting));
+    assert_eq!((api.name.as_str(), api.condition), ("api", Condition::Waiting));
     assert_eq!((api.port, api.uptime.as_deref(), api.process_id), (None, None, None));
     assert_eq!((db.name.as_str(), db.port, db.is_active), ("db", Some(5432), true));
 
@@ -61,10 +61,11 @@ fn rows_show_what_is_known_about_a_service() {
     setup.session.tick(started_at);
     setup.model.refresh(&setup.session, started_at + Duration::from_secs(75));
     let [api, db] = &setup.model.rows[..] else { panic!("two rows expected") };
-    assert_eq!((api.state, api.uptime.as_deref()), ("running", Some("1m 15s")));
+    assert_eq!((api.condition, api.uptime.as_deref()), (Condition::Running, Some("1m 15s")));
     assert!(api.process_id.is_some());
-    assert_eq!(api.restart_count, 0);
-    assert_eq!((db.state, db.icon, db.is_active), ("stopped", StateIcon::Stopped, false));
+    assert_eq!((api.restart_count, api.health, api.check.as_str()), (0, Health::NotChecked, "None"));
+    assert_eq!((db.health, db.check.as_str()), (Health::Unknown, "port 5432, at the start"));
+    assert_eq!((db.condition, db.is_active), (Condition::Stopped, false));
     setup.session.shut_down_and_wait();
 }
 
@@ -98,23 +99,23 @@ fn shows_one_log_or_all_of_them() {
     setup.log(API, "from api");
     setup.log(DB, "from db");
     setup.refresh();
-    assert_eq!(setup.texts(), ["from api", "from db"]);
-    setup.model.select_next();
+    assert_eq!((setup.model.selected(), setup.texts()), (Some(API), vec!["from api"]));
     setup.model.select_next();
     setup.model.select_next();
     setup.refresh();
-    assert_eq!(setup.model.selected(), Some(DB));
-    assert_eq!(setup.texts(), ["from db"]);
-    assert!(setup.model.tabs.is_preview(DB));
-    assert_eq!(setup.model.tabs.services().count(), 1, "api was only passed");
+    assert_eq!((setup.model.selected(), setup.texts()), (Some(DB), vec!["from db"]));
+    setup.model.show_next_log();
+    setup.refresh();
+    assert_eq!((setup.model.selected(), setup.texts()), (Some(DB), vec!["from api", "from db"]));
     setup.model.select_previous();
     setup.refresh();
-    assert_eq!(setup.texts(), ["from api"]);
+    assert_eq!((setup.model.scope(), setup.texts()), (LogScope::Selected, vec!["from api"]));
 }
 
 #[test]
 fn search_ignores_case_and_covers_new_lines() {
     let mut setup = setup();
+    setup.model.show(LogScope::All);
     setup.log(API, "GET /Users");
     setup.log(API, "ready");
     setup.model.search("users");
@@ -145,14 +146,14 @@ fn the_log_stands_still_while_the_user_reads_older_lines() {
 }
 
 #[test]
-fn a_removed_service_gives_way_to_the_combined_log() {
+fn a_removed_service_gives_way_to_the_first_one() {
     let mut setup = setup();
-    setup.model.select(LogChoice::Service(DB));
+    setup.model.select(DB);
     std::fs::write(setup.directory.path().join(CONFIG_NAME), "services.api = { command = \"sleep 600\" }")
         .unwrap();
     setup.session.reload(Instant::now());
     setup.refresh();
-    assert_eq!(setup.model.choice(), LogChoice::All);
+    assert_eq!(setup.model.choice(), LogChoice::Service(API));
     assert_eq!(setup.model.rows.len(), 1);
     assert!(setup.model.notice.is_some());
 }
@@ -203,43 +204,45 @@ impl Setup {
 }
 
 #[test]
-fn a_failure_spreads_along_the_arrows() {
+fn a_failure_is_named_where_it_spreads() {
     let mut setup = setup_with(BROKEN_CHAIN);
-    let (db, api, other) = (setup.id("db"), setup.id("api"), setup.id("other"));
+    let db = setup.id("db");
     setup.tick_until(|model| model.row(db).unwrap().is_broken());
     let causes: Vec<_> = ["db", "api", "web", "other"]
         .map(|name| setup.model.row(setup.id(name)).unwrap().broken_dependency.clone())
         .into_iter()
         .collect();
     assert_eq!(causes, [None, Some("db".to_string()), Some("db".to_string()), None]);
-    let now = Instant::now();
-    assert_eq!(setup.model.flow(db, now), Flow::Broken);
-    assert_eq!(setup.model.flow(api, now), Flow::Broken);
-    assert!(matches!(setup.model.flow(other, now), Flow::Filled(_)));
+    let explanation = |name| setup.model.row(setup.id(name)).unwrap().explanation.clone();
+    assert_eq!(explanation("db").as_deref(), Some("exit status: 3"));
+    assert_eq!(explanation("web").as_deref(), Some("held back by db, which has a problem"));
     setup.session.shut_down_and_wait();
 }
 
 #[test]
-fn an_arrow_fills_once_its_service_is_ready() {
-    let mut setup = setup();
-    let now = Instant::now();
-    assert_eq!(setup.model.flow(API, now), Flow::Empty);
-    setup.session.stop(DB, now);
-    setup.session.tick(now);
-    setup.model.refresh(&setup.session, now);
-    assert_eq!(setup.model.flow(API, now), Flow::Filled(0.));
-    assert_eq!(setup.model.flow(API, now + FILL_TIME / 2), Flow::Filled(0.5));
-    assert!(setup.model.is_filling(now + FILL_TIME / 2) && !setup.model.is_filling(now + FILL_TIME));
-    assert_eq!(setup.model.flow(DB, now), Flow::Empty);
-    setup.session.shut_down_and_wait();
+fn a_waiting_service_names_what_it_waits_for() {
+    let mut setup = setup_with(BROKEN_CHAIN);
+    let explanation = |model: &Model, id| model.row(id).unwrap().explanation.clone();
+    let (db, api) = (setup.id("db"), setup.id("api"));
+    assert_eq!(explanation(&setup.model, db).as_deref(), Some("about to start"));
+    assert_eq!(explanation(&setup.model, api).as_deref(), Some("waits for db"));
+    setup.session.stop(db, Instant::now());
+    setup.refresh();
+    assert_eq!(explanation(&setup.model, db), None);
 }
 
 #[test]
-fn keys_follow_the_arrows() {
+fn memory_changes_its_unit_with_its_size() {
+    let megabyte = 1024 * 1024;
+    assert_eq!([20, 1023, 1536].map(|size| memory_text(size * megabyte)), ["20 MB", "1023 MB", "1.5 GB"]);
+}
+
+#[test]
+fn keys_follow_the_dependencies() {
     let mut setup = setup_with(BROKEN_CHAIN);
     let selected_name =
         |model: &Model| model.selected().and_then(|id| model.row(id)).map(|row| row.name.clone());
-    setup.model.select(LogChoice::Service(setup.id("api")));
+    setup.model.select(setup.id("api"));
     setup.model.select_dependent();
     assert_eq!(selected_name(&setup.model).as_deref(), Some("web"));
     setup.model.select_dependent();
@@ -252,6 +255,7 @@ fn keys_follow_the_arrows() {
 #[test]
 fn jumps_from_error_to_error_and_copies_the_marked_lines() {
     let mut setup = setup();
+    setup.model.show(LogScope::All);
     assert_eq!(setup.model.jump_to_error(), None);
     assert_eq!(setup.model.text_to_copy(), None);
     for text in ["error 1", "fine", "Error 2", "fine too"] {
@@ -266,7 +270,7 @@ fn jumps_from_error_to_error_and_copies_the_marked_lines() {
     setup.model.extend_mark(1);
     assert_eq!(setup.model.text_to_copy().as_deref(), Some("api | fine\napi | Error 2"));
 
-    setup.model.select(LogChoice::Service(API));
+    setup.model.select(API);
     setup.refresh();
     assert_eq!(setup.model.text_to_copy().as_deref(), Some("error 1\nfine\nError 2\nfine too"));
 }
@@ -274,6 +278,7 @@ fn jumps_from_error_to_error_and_copies_the_marked_lines() {
 #[test]
 fn a_broken_pattern_keeps_the_lines_and_is_explained() {
     let mut setup = setup();
+    setup.model.show(LogScope::All);
     setup.log(API, "one");
     setup.model.search("/on(/");
     setup.refresh();

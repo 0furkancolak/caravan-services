@@ -131,6 +131,11 @@ pub struct ConfigSource {
 }
 
 impl ConfigSource {
+    #[cfg(feature = "gui")]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn has_changed(&self) -> bool {
         read_limited(&self.path).as_ref() != Ok(&self.text)
     }

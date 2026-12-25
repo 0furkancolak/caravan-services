@@ -280,7 +280,7 @@ impl Session {
     }
 }
 
-/// Orders that only the window offers.
+/// What only the window needs.
 #[cfg(feature = "gui")]
 impl Session {
     pub fn start_all(&mut self, now: Instant) {
@@ -289,6 +289,10 @@ impl Session {
 
     pub fn stop_all(&mut self) {
         self.supervisor.stop_all();
+    }
+
+    pub fn config_path(&self) -> &std::path::Path {
+        self.config.path()
     }
 
     pub fn takes_orders(&self) -> bool {

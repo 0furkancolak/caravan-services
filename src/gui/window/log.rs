@@ -3,31 +3,30 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ListHorizontalSizingBehavior,
+    AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ListHorizontalSizingBehavior,
     ParentElement, Pixels, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, uniform_list,
 };
-use gpui_component::button::ButtonVariants;
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{ActiveTheme, Disableable};
+use gpui_component::{ActiveTheme, Theme};
 
+use super::MainWindow;
 use super::parts::{empty_state, labeled_button, small_icon};
-use super::{Layout, MainWindow};
 use crate::gui::icons::AppIcon;
 use crate::gui::log_filter::looks_like_error;
-use crate::gui::theme::{BADGE_OPACITY, SMALL_SIZE};
+use crate::gui::theme::SMALL_SIZE;
 use crate::log_buffer::LogLine;
-use crate::session::{LogChoice, Session, format_uptime};
+use crate::session::{LogChoice, format_uptime};
 use crate::supervisor::LogSource;
 
 const LINE_HEIGHT: Pixels = px(20.);
-const NAME_WIDTH: Pixels = px(104.);
+const NAME_WIDTH: Pixels = px(112.);
 const AGE_WIDTH: Pixels = px(88.);
 const MARKER_WIDTH: Pixels = px(20.);
 
 impl MainWindow {
-    pub(super) fn render_log(&self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_log(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.model.lines.is_empty() {
-            return self.render_empty_log(layout, cx);
+            return self.render_empty_log(cx);
         }
         let render_range = cx.processor(|this, range: Range<usize>, _, cx| {
             let lines = this.model.lines.get(range.clone()).unwrap_or_default();
@@ -70,7 +69,8 @@ impl MainWindow {
             div().flex_none().w(AGE_WIDTH).text_color(theme.muted_foreground).child(age)
         });
         let name = (!matches!(choice, LogChoice::Service(_))).then(|| {
-            let name = div().flex_none().w(NAME_WIDTH).pr(px(8.)).truncate().text_color(theme.info);
+            let name =
+                div().flex_none().w(NAME_WIDTH).pr(px(8.)).truncate().text_color(theme.muted_foreground);
             name.child(line.service.to_string())
         });
         div()
@@ -79,9 +79,8 @@ impl MainWindow {
             .items_center()
             .h(LINE_HEIGHT)
             .min_w_full()
-            .px(px(16.))
+            .px(px(12.))
             .whitespace_nowrap()
-            .when(is_error, |row| row.bg(theme.danger.opacity(BADGE_OPACITY / 2.)))
             .when(is_marked, |row| row.bg(theme.selection))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus.focus(window, cx);
@@ -102,36 +101,27 @@ impl MainWindow {
             .into_any_element()
     }
 
-    fn render_empty_log(&self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
+    fn render_empty_log(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.model.is_searching() {
-            let clear = labeled_button("clear-filter", AppIcon::Close, "Clear filter")
+            let clear = labeled_button("clear-filter", AppIcon::Close, "Clear the filter")
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.clear_search(window, cx)));
             let text = "No line of this log matches the filter.";
-            return empty_state(layout, AppIcon::Search, "No matches", text.into(), theme)
-                .child(clear)
-                .into_any_element();
+            return framed(empty_state("No matches", text, cx.theme()).child(clear), cx.theme());
         }
         let service = match self.model.choice() {
             LogChoice::Service(id) => self.model.row(id),
             LogChoice::All | LogChoice::History => None,
         };
-        let stopped = service.filter(|row| !row.is_active).map(|row| row.id);
-        let text = match stopped {
-            Some(_) => "This service is not running. Its output appears here after a start.",
-            None => "New lines appear here as soon as a service writes them.",
+        let text = match service {
+            Some(row) if !row.is_active => {
+                "This service is not running. What it prints appears here after a start."
+            }
+            _ => "New lines appear here as soon as a service prints them.",
         };
-        empty_state(layout, AppIcon::Output, "No output yet", text.into(), theme)
-            .when_some(stopped, |state, id| {
-                state.child(
-                    labeled_button("start-empty", AppIcon::Start, "Start")
-                        .primary()
-                        .disabled(!self.model.takes_orders())
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.change(cx, |session, now| Session::start(session, id, now));
-                        })),
-                )
-            })
-            .into_any_element()
+        framed(empty_state("Nothing printed yet", text, cx.theme()), cx.theme())
     }
+}
+
+fn framed(state: Div, theme: &Theme) -> AnyElement {
+    state.border_t_1().border_color(theme.border).into_any_element()
 }

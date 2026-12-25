@@ -1,11 +1,12 @@
 //! The window as a whole: its state, its keys and the arrangement of its parts.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement,
-    IntoElement, KeyBinding, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render,
-    ScrollHandle, ScrollStrategy, Styled, Subscription, Task, UniformListScrollHandle, Window, actions, div,
+    AppContext, ClipboardItem, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, ScrollHandle, ScrollStrategy,
+    SharedString, Styled, Subscription, Task, UniformListScrollHandle, Window, actions, div,
     prelude::FluentBuilder, px,
 };
 use gpui_component::ActiveTheme;
@@ -16,50 +17,58 @@ use super::chooser::{Chooser, Confirmed};
 use super::model::Model;
 use super::theme::{self, BODY_SIZE, ThemeChoice};
 use crate::cli::RunOptions;
-use crate::session::{LogChoice, Session};
+use crate::session::Session;
 use crate::supervisor::ServiceId;
+use details::Details;
+use parts::STATUS_HEIGHT;
 
-mod drawer;
-mod header;
+mod details;
+mod list;
 mod log;
-mod map;
-mod node;
+mod log_area;
+mod messages;
 mod parts;
+mod summary;
+mod toolbar;
 
-pub use parts::labeled_button;
+pub use parts::{caption, labeled_button, small_icon, title};
+pub use toolbar::title_bar;
 
 actions!(
     caravan_services,
     [
         Quit,
         CloseWindow,
+        ChooseFile,
         SelectPrevious,
         SelectNext,
         SelectDependency,
         SelectDependent,
-        KeepTab,
-        NextTab,
-        CloseTab,
+        NextLog,
         RestartSelected,
         RestartWithDependents,
         StopOrStartSelected,
+        StartAll,
+        StopAll,
         OpenPage,
-        Reload,
+        ReloadConfig,
         Find,
         JumpToError,
         Copy,
-        ToggleDrawer,
-        GrowDrawer,
-        ShrinkDrawer,
+        ToggleLog,
+        GrowLog,
+        ShrinkLog,
+        ToggleDetails,
+        ChangeTheme,
         Leave
     ]
 );
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(100);
-const KEY_CONTEXT: &str = "Services";
-/// Below this width the map runs from top to bottom with smaller nodes.
-const WIDE_LAYOUT_WIDTH: Pixels = px(760.);
-const DRAWER_STEP: Pixels = px(40.);
+pub const KEY_CONTEXT: &str = "Services";
+/// Below this width the details take the place of the list, and the list has fewer columns.
+const WIDE_LAYOUT_WIDTH: Pixels = px(1000.);
+const LOG_STEP: Pixels = px(40.);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layout {
@@ -71,17 +80,10 @@ impl Layout {
     fn of(window: &Window) -> Self {
         if window.viewport_size().width >= WIDE_LAYOUT_WIDTH { Self::Wide } else { Self::Narrow }
     }
-
-    fn gap(self) -> Pixels {
-        match self {
-            Self::Wide => px(16.),
-            Self::Narrow => px(12.),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DrawerState {
+enum LogArea {
     Open,
     /// The mouse holds its upper edge.
     Resizing,
@@ -96,44 +98,38 @@ pub struct MainWindow {
     theme: ThemeChoice,
     search: Entity<InputState>,
     focus: FocusHandle,
-    /// The node under the mouse shows its buttons.
-    hovered: Option<ServiceId>,
-    map_scroll: ScrollHandle,
-    /// The next frame scrolls the map to the selected service.
-    must_reveal_selection: bool,
-    drawer: DrawerState,
-    drawer_height: Pixels,
-    tabs_scroll: ScrollHandle,
+    project: Project,
+    list_scroll: ScrollHandle,
+    details: Details,
+    log_area: LogArea,
+    /// Chosen by the user.
+    log_height: Option<Pixels>,
     log_scroll: UniformListScrollHandle,
     /// Where the log was at the last refresh.
     log_offset: Pixels,
     _refresh: Task<()>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 2],
 }
 
-pub fn bind_keys(cx: &mut App) {
-    let context = Some(KEY_CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("up", SelectPrevious, context),
-        KeyBinding::new("down", SelectNext, context),
-        KeyBinding::new("left", SelectDependency, context),
-        KeyBinding::new("right", SelectDependent, context),
-        KeyBinding::new("enter", KeepTab, context),
-        KeyBinding::new("ctrl-tab", NextTab, context),
-        KeyBinding::new(shortcut!("shift-w"), CloseTab, context),
-        KeyBinding::new(shortcut!("r"), RestartSelected, context),
-        KeyBinding::new(shortcut!("d"), RestartWithDependents, context),
-        KeyBinding::new(shortcut!("s"), StopOrStartSelected, context),
-        KeyBinding::new(shortcut!("o"), OpenPage, context),
-        KeyBinding::new(shortcut!("shift-r"), Reload, context),
-        KeyBinding::new(shortcut!("f"), Find, context),
-        KeyBinding::new(shortcut!("e"), JumpToError, context),
-        KeyBinding::new(shortcut!("c"), Copy, context),
-        KeyBinding::new(shortcut!("j"), ToggleDrawer, context),
-        KeyBinding::new("alt-up", GrowDrawer, context),
-        KeyBinding::new("alt-down", ShrinkDrawer, context),
-        KeyBinding::new("escape", Leave, context),
-    ]);
+/// Where the services come from.
+#[derive(Default)]
+struct Project {
+    /// The folder of the settings file.
+    name: SharedString,
+    /// As the user has written it.
+    config_path: SharedString,
+}
+
+impl Project {
+    fn of(session: &Session) -> Self {
+        let path = session.config_path();
+        let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let folder = absolute.parent().and_then(Path::file_name).unwrap_or_default();
+        Self {
+            name: folder.to_string_lossy().into_owned().into(),
+            config_path: path.display().to_string().into(),
+        }
+    }
 }
 
 impl MainWindow {
@@ -148,8 +144,6 @@ impl MainWindow {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: text or /pattern/"));
         let subscriptions = [
             cx.subscribe(&search, Self::search_changed),
-            // Another size can move the selected service out of sight.
-            cx.observe_window_bounds(window, |this, _, _| this.must_reveal_selection = true),
             cx.observe_window_appearance(window, |this, window, cx| theme::apply(this.theme, window, cx)),
         ];
         let focus = cx.focus_handle();
@@ -163,6 +157,7 @@ impl MainWindow {
             // The window stays until every service has stopped; a second attempt kills them.
             false
         });
+        let project = Project::of(&session.lock());
         Self {
             session,
             chooser,
@@ -170,12 +165,11 @@ impl MainWindow {
             theme: ThemeChoice::System,
             search,
             focus,
-            hovered: None,
-            map_scroll: ScrollHandle::new(),
-            must_reveal_selection: false,
-            drawer: DrawerState::Open,
-            drawer_height: drawer::first_height(window),
-            tabs_scroll: ScrollHandle::new(),
+            project,
+            list_scroll: ScrollHandle::new(),
+            details: Details::Automatic,
+            log_area: LogArea::Open,
+            log_height: None,
             log_scroll: UniformListScrollHandle::new(),
             log_offset: Pixels::ZERO,
             _refresh: cx.spawn(async move |this, cx| {
@@ -208,6 +202,7 @@ impl MainWindow {
                 return;
             }
             *session = chosen;
+            self.project = Project::of(&session);
         }
         self.chooser = None;
         self.focus.focus(window, cx);
@@ -273,24 +268,13 @@ impl MainWindow {
         choose(&mut self.model);
         self.model.refresh(&self.session.lock(), Instant::now());
         self.log_scroll.scroll_to_bottom();
-        self.tabs_scroll.scroll_to_item(self.model.tabs.active_position());
         cx.notify();
     }
 
     fn move_selection(&mut self, cx: &mut Context<Self>, choose: impl FnOnce(&mut Model)) {
-        self.must_reveal_selection = true;
         self.show_log(cx, choose);
-    }
-
-    fn close_active_tab(&mut self, cx: &mut Context<Self>) {
-        if let LogChoice::Service(id) = self.model.choice() {
-            self.show_log(cx, |model| model.close_tab(id));
-        }
-    }
-
-    fn keep_selected_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.model.selected() {
-            self.show_log(cx, |model| model.select(LogChoice::Service(id)));
+        if let Some(position) = self.model.selected_position() {
+            self.list_scroll.scroll_to_item(position);
         }
     }
 
@@ -323,85 +307,102 @@ impl MainWindow {
         self.focus.focus(window, cx);
     }
 
-    fn change_theme(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn change_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.theme = self.theme.next();
         theme::apply(self.theme, window, cx);
     }
 
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.drawer = DrawerState::Open;
+        self.log_area = LogArea::Open;
         self.search.update(cx, |search, cx| search.focus(window, cx));
         cx.notify();
     }
 
-    fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
-        self.drawer = match self.drawer {
-            DrawerState::Closed => DrawerState::Open,
-            DrawerState::Open | DrawerState::Resizing => DrawerState::Closed,
+    fn toggle_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.details = self.details.toggled(Layout::of(window));
+        // The button that has the focus may disappear with the details.
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn toggle_log(&mut self, cx: &mut Context<Self>) {
+        self.log_area = match self.log_area {
+            LogArea::Closed => LogArea::Open,
+            LogArea::Open | LogArea::Resizing => LogArea::Closed,
         };
-        self.must_reveal_selection = true;
         cx.notify();
     }
 
-    fn resize_drawer(&mut self, height: Pixels, window: &Window, cx: &mut Context<Self>) {
-        self.drawer_height = drawer::fitting_height(height, window);
+    fn resize_log(&mut self, height: Pixels, window: &Window, cx: &mut Context<Self>) {
+        self.log_height = Some(log_area::height(Some(height), window));
         cx.notify();
     }
 
-    fn drag_drawer(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.drawer != DrawerState::Resizing {
+    fn drag_log_edge(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.log_area != LogArea::Resizing {
             return;
         }
         // The button may have been released outside of the window.
         if event.pressed_button != Some(MouseButton::Left) {
-            self.drawer = DrawerState::Open;
+            self.log_area = LogArea::Open;
             return;
         }
-        self.resize_drawer(window.viewport_size().height - event.position.y, window, cx);
+        self.resize_log(window.viewport_size().height - STATUS_HEIGHT - event.position.y, window, cx);
     }
 
-    fn release_drawer(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.drawer == DrawerState::Resizing {
-            self.drawer = DrawerState::Open;
-            self.must_reveal_selection = true;
+    fn release_log_edge(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.log_area == LogArea::Resizing {
+            self.log_area = LogArea::Open;
             cx.notify();
         }
+    }
+
+    fn render_services(&self, layout: Layout, window: &Window, cx: &mut Context<Self>) -> Div {
+        let details = self.details.is_open(layout).then(|| self.render_details(layout, cx)).flatten();
+        let content = div().flex().flex_1().min_h_0();
+        if layout == Layout::Narrow && details.is_some() {
+            return content.children(details);
+        }
+        let services = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(self.render_summary(layout, cx.theme()))
+            .child(self.render_list(layout, cx))
+            .child(self.render_log_area(layout, window, cx));
+        content.child(services).children(details)
     }
 }
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = Layout::of(window);
-        if self.model.is_filling(Instant::now()) {
-            window.request_animation_frame();
-        }
         let root = div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
-            .on_mouse_move(cx.listener(Self::drag_drawer))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::release_drawer))
-            .when(self.drawer == DrawerState::Resizing, |root| root.cursor_row_resize())
-            .relative()
+            .on_mouse_move(cx.listener(Self::drag_log_edge))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::release_log_edge))
+            .when(self.log_area == LogArea::Resizing, |root| root.cursor_row_resize())
             .flex()
             .flex_col()
             .size_full()
             .text_size(BODY_SIZE)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .on_action(cx.listener(|this, _: &CloseWindow, _, _| this.session.request_stop()))
-            .child(map::render_dunes(cx.theme()));
+            .on_action(cx.listener(|this, _: &CloseWindow, _, _| this.session.request_stop()));
         if let Some(chooser) = &self.chooser {
             return root.child(chooser.clone());
         }
         handle_keys(root, cx)
-            .child(self.render_header(layout, cx))
-            .child(self.render_map(layout, window, cx))
-            .children(self.render_messages(layout, cx))
-            .child(self.render_drawer(layout, window, cx))
+            .child(self.render_toolbar(layout, window, cx))
+            .children(self.render_messages(cx))
+            .child(self.render_services(layout, window, cx))
+            .child(self.render_status_bar(layout, cx.theme()))
     }
 }
 
-fn handle_keys(root: gpui::Div, cx: &mut Context<MainWindow>) -> gpui::Div {
+fn handle_keys(root: Div, cx: &mut Context<MainWindow>) -> Div {
     root.on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
         this.move_selection(cx, Model::select_previous);
     }))
@@ -412,27 +413,29 @@ fn handle_keys(root: gpui::Div, cx: &mut Context<MainWindow>) -> gpui::Div {
     .on_action(cx.listener(|this, _: &SelectDependent, _, cx| {
         this.move_selection(cx, Model::select_dependent);
     }))
-    .on_action(cx.listener(|this, _: &KeepTab, _, cx| this.keep_selected_tab(cx)))
-    .on_action(cx.listener(|this, _: &NextTab, _, cx| this.move_selection(cx, Model::show_next_tab)))
-    .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))
+    .on_action(cx.listener(|this, _: &NextLog, _, cx| this.show_log(cx, Model::show_next_log)))
     .on_action(cx.listener(|this, _: &RestartSelected, _, cx| this.change_selected(cx, Session::restart)))
     .on_action(cx.listener(|this, _: &RestartWithDependents, _, cx| {
         this.change_selected(cx, Session::restart_with_dependents);
     }))
     .on_action(cx.listener(|this, _: &StopOrStartSelected, _, cx| this.change_selected(cx, Session::toggle)))
+    .on_action(cx.listener(|this, _: &StartAll, _, cx| this.change(cx, Session::start_all)))
+    .on_action(cx.listener(|this, _: &StopAll, _, cx| this.change(cx, |session, _| session.stop_all())))
     .on_action(cx.listener(|this, _: &OpenPage, _, cx| {
         this.change_selected(cx, |session, id, _| session.open_in_browser(id));
     }))
-    .on_action(cx.listener(|this, _: &Reload, _, cx| this.change(cx, Session::reload)))
+    .on_action(cx.listener(|this, _: &ReloadConfig, _, cx| this.change(cx, Session::reload)))
     .on_action(cx.listener(|this, _: &Find, window, cx| this.find(window, cx)))
     .on_action(cx.listener(|this, _: &JumpToError, _, cx| this.jump_to_error(cx)))
     .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
-    .on_action(cx.listener(|this, _: &ToggleDrawer, _, cx| this.toggle_drawer(cx)))
-    .on_action(cx.listener(|this, _: &GrowDrawer, window, cx| {
-        this.resize_drawer(this.drawer_height + DRAWER_STEP, window, cx);
+    .on_action(cx.listener(|this, _: &ToggleLog, _, cx| this.toggle_log(cx)))
+    .on_action(cx.listener(|this, _: &GrowLog, window, cx| {
+        this.resize_log(log_area::height(this.log_height, window) + LOG_STEP, window, cx);
     }))
-    .on_action(cx.listener(|this, _: &ShrinkDrawer, window, cx| {
-        this.resize_drawer(this.drawer_height - DRAWER_STEP, window, cx);
+    .on_action(cx.listener(|this, _: &ShrinkLog, window, cx| {
+        this.resize_log(log_area::height(this.log_height, window) - LOG_STEP, window, cx);
     }))
+    .on_action(cx.listener(|this, _: &ToggleDetails, window, cx| this.toggle_details(window, cx)))
+    .on_action(cx.listener(|this, _: &ChangeTheme, window, cx| this.change_theme(window, cx)))
     .on_action(cx.listener(|this, _: &Leave, window, cx| this.clear_search(window, cx)))
 }

@@ -5,17 +5,18 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, AppContext, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, Window, div, prelude::FluentBuilder, px,
+    AppContext, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Task, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::button::ButtonVariants;
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{ActiveTheme, Disableable, Icon, Sizable, Theme};
+use gpui_component::{ActiveTheme, Disableable, Sizable, Theme};
 
+use super::APP_NAME;
 use super::icons::AppIcon;
-use super::theme::{NODE_RADIUS, SMALL_SIZE, surface};
-use super::window::labeled_button;
+use super::theme::{SMALL_SIZE, panel};
+use super::window::{ChooseFile, caption, labeled_button, small_icon, title, title_bar};
 use crate::app;
 use crate::check;
 use crate::cli::RunOptions;
@@ -25,9 +26,23 @@ use crate::session::Session;
 #[cfg(test)]
 mod tests;
 
-const TITLE: &str = "Choose a config file";
-const EXPLANATION: &str =
-    "A TOML file that lists the services of a project, usually named caravan-services.toml.";
+pub const KEY_CONTEXT: &str = "Chooser";
+const TITLE: &str = "Which services do you want to start?";
+const PURPOSE: &str = "caravan-services starts the services that a project needs, each one as soon as the \
+     services it needs are ready. It shows their state and their logs, and stops all of them when you close \
+     the window.";
+const FILE: &str = "The services stand in a settings file, usually caravan-services.toml in the folder of \
+     the project. Nothing runs before you have seen them.";
+const SAMPLE_HEADING: &str = "What the settings file looks like";
+const SAMPLE: &str = r#"[services.db]
+command = "postgres -D data"
+ready_port = 5432
+
+[services.api]
+command = "npm run dev"
+ready_http = "http://127.0.0.1:3000/health"
+restart = "on-failure"
+depends_on = ["db"]"#;
 const WARNING: &str =
     "The commands in this file run with your rights. Start only files that you know. Nothing runs yet.";
 const HOME: &str = "~/";
@@ -52,6 +67,8 @@ pub struct Chooser {
 
 enum Choice {
     Nothing,
+    /// The file dialog is open. A second one could open above it.
+    Browsing,
     Reading,
     Problem(String),
     /// Exactly what was read is started, even if the file changes in between.
@@ -110,19 +127,22 @@ impl Chooser {
         });
     }
 
-    fn browse(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.choice, Choice::Browsing) {
+            return;
+        }
         let answer = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: Some("Choose".into()),
         });
-        self.show(Choice::Nothing, cx);
+        self.show(Choice::Browsing, cx);
         self.work = cx.spawn_in(window, async move |this, cx| {
             let Ok(answer) = answer.await else { return };
             let _ = this.update_in(cx, |this, window, cx| match answer {
                 Ok(Some(paths)) => this.take_path(paths, window, cx),
-                Ok(None) => {}
+                Ok(None) => this.show(Choice::Nothing, cx),
                 Err(_) => {
                     let text = "this system offers no file dialog, type the path instead".to_string();
                     this.show(Choice::Problem(text), cx);
@@ -154,32 +174,37 @@ impl Chooser {
         }
     }
 
-    fn render_path(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let browse = labeled_button("browse", AppIcon::Search, "Browse").on_click(cx.listener(Self::browse));
+    fn render_path(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let choose = labeled_button("choose", AppIcon::OpenFile, "Choose a file")
+            .tooltip_with_action("Choose the settings file", &ChooseFile, Some(KEY_CONTEXT))
+            // Once the services are known, starting them is the main action.
+            .when(!matches!(self.choice, Choice::Ready(_)), ButtonVariants::primary)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.browse(window, cx)));
         let is_empty = self.path.read(cx).value().trim().is_empty();
-        let check = labeled_button("check", AppIcon::Finished, "Check").disabled(is_empty).on_click(
-            cx.listener(|this, _: &ClickEvent, _, cx| {
+        let read = labeled_button("read", AppIcon::Finished, "Read")
+            .tooltip("Read the file at this path")
+            .disabled(is_empty)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 let text = this.path.read(cx).value();
                 this.read(&text, cx);
-            }),
-        );
+            }));
+        let path = Input::new(&self.path).small().h(px(28.)).bg(panel(cx.theme()));
         div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_1().min_w_0().child(Input::new(&self.path).small()))
-            .child(check)
-            .child(browse)
+            .child(choose)
+            .child(div().flex_1().min_w_0().child(path.aria_label("Path of the settings file")))
+            .child(read)
     }
 
-    fn render_choice(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_choice(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         match &self.choice {
-            Choice::Nothing => div().text_color(theme.muted_foreground).child(EXPLANATION).into_any_element(),
-            Choice::Reading => div().text_color(theme.muted_foreground).child("Reading…").into_any_element(),
-            Choice::Problem(text) => {
-                div().text_color(theme.danger).child(SharedString::from(text.clone())).into_any_element()
-            }
+            Choice::Nothing | Choice::Browsing => render_sample(theme),
+            Choice::Reading => caption("Reading the file", theme),
+            Choice::Problem(text) => render_problem(text, theme),
             Choice::Ready(config) => {
                 let start = labeled_button("start-chosen", AppIcon::Start, start_label(&config.services))
                     .primary()
@@ -189,32 +214,80 @@ impl Chooser {
                     .flex_col()
                     .min_h_0()
                     .gap(px(12.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("In the order of the start"))
                     .child(render_services(&config.services, theme))
                     .child(div().flex_none().text_color(theme.warning).child(WARNING))
-                    .child(div().flex().flex_none().justify_end().child(start))
-                    .into_any_element()
+                    .child(div().flex().flex_none().child(start))
             }
         }
     }
 }
 
 impl Render for Chooser {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child(TITLE);
-        let logo = Icon::from(AppIcon::Logo).size(px(28.)).text_color(cx.theme().primary);
-        div().relative().flex().flex_col().size_full().items_center().justify_center().p(px(24.)).child(
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .max_w(px(600.))
-                .max_h_full()
-                .gap(px(16.))
-                .child(div().flex().flex_none().items_center().gap(px(12.)).child(logo).child(title))
-                .child(self.render_path(cx))
-                .child(self.render_choice(cx)),
-        )
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let explanation = |text| div().text_color(cx.theme().muted_foreground).child(text);
+        let column = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_w(px(600.))
+            .max_h_full()
+            .gap(px(16.))
+            .child(title(TITLE).flex_none())
+            .when(!matches!(self.choice, Choice::Ready(_)), |column| {
+                column.child(explanation(PURPOSE).flex_none()).child(explanation(FILE).flex_none())
+            })
+            .child(self.render_path(cx))
+            .child(self.render_choice(cx));
+        div()
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(|this, _: &ChooseFile, window, cx| this.browse(window, cx)))
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(title_bar(APP_NAME.into(), window, cx.theme()))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .justify_center()
+                    .px(px(16.))
+                    // The path stays in its place when the text below it changes.
+                    .py(px(32.))
+                    .bg(panel(cx.theme()))
+                    .child(column),
+            )
     }
+}
+
+fn render_problem(text: &str, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(8.))
+        .text_color(theme.danger)
+        .child(small_icon(AppIcon::Failed, theme.danger).mt(px(2.)))
+        .child(div().flex_1().min_w_0().child(SharedString::from(text.to_string())))
+}
+
+fn render_sample(theme: &Theme) -> Div {
+    let sample = div()
+        .p(px(12.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .font_family(theme.mono_font_family.clone())
+        .text_size(SMALL_SIZE)
+        .children(SAMPLE.lines().map(|line| div().h(px(18.)).child(line)));
+    div()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .overflow_hidden()
+        .gap(px(8.))
+        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(SAMPLE_HEADING))
+        .child(sample)
 }
 
 /// Like the command `check`: the order and the facts, but no commands, which may hold secrets.
@@ -226,12 +299,8 @@ fn render_services(services: &[ServiceSpec], theme: &Theme) -> impl IntoElement 
         .flex_col()
         .min_h_0()
         .overflow_y_scroll()
-        .p(px(12.))
-        .gap(px(8.))
-        .rounded(NODE_RADIUS)
         .border_1()
         .border_color(theme.border)
-        .bg(surface(theme))
         .children(rows)
 }
 
@@ -242,10 +311,12 @@ fn render_service(index: usize, spec: &ServiceSpec, theme: &Theme) -> Div {
     div()
         .flex()
         .flex_none()
-        .items_start()
+        .items_center()
         .gap(px(8.))
+        .min_h(px(28.))
+        .px(px(12.))
         .child(number.child(format!("{}.", index + 1)))
-        .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(spec.name.clone()))
+        .child(div().flex_none().min_w(px(88.)).font_weight(FontWeight::SEMIBOLD).child(spec.name.clone()))
         .when(!facts.is_empty(), |row| row.child(about.child(facts)))
 }
 

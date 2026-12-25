@@ -30,12 +30,15 @@ stop_timeout_secs = 600
 [services.web]
 command = "echo $$ >> web-ids; exec sleep 600"
 "#;
-/// Without dependencies on the map, the only node stands in the middle of it.
+/// The only service is the selected one.
 const ONE_SERVICE: &str = r#"
 [services.db]
 command = "echo $$ >> db-ids; echo $$ >> web-ids; exec sleep 600"
 "#;
 const PROGRAM: &str = env!("CARGO_BIN_EXE_caravan-services");
+/// The middle of the button for a restart.
+const RESTART_FROM_THE_RIGHT: i32 = 270;
+const RESTART_FROM_THE_TOP: &str = "94";
 const WINDOW_NAME: &str = "caravan-services";
 const NO_DATA: u32 = 0;
 const FORMAT_32_BIT: u8 = 32;
@@ -51,7 +54,7 @@ impl Display {
         // Without `-noreset` the server resets whenever its last client leaves, and drops a
         // program that connects at that moment.
         let mut server = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", "1000x700x24", "-noreset"])
+            .args(["-displayfd", "1", "-screen", "0", "1280x800x24", "-noreset"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -147,18 +150,12 @@ impl OpenWindow {
         self.display.xdotool(&["windowfocus", "--sync", &self.id, "key", keys]);
     }
 
-    /// The map is what the header and the drawer leave of the window.
-    fn click_restart_of_the_only_node(&self) {
+    /// The first button of the details, which stand on the right below the toolbar.
+    fn click_restart_in_the_details(&self) {
         let geometry = self.display.xdotool(&["getwindowgeometry", "--shell", &self.id]);
-        let value = |name: &str| -> i32 {
-            let line = geometry.lines().find_map(|line| line.strip_prefix(name)).unwrap();
-            line.trim_start_matches('=').parse().unwrap()
-        };
-        let drawer = value("HEIGHT") * 42 / 100;
-        let node_middle = (52 + value("HEIGHT") - drawer) / 2;
-        // The second button in the last line of the node.
-        let position = [(value("WIDTH") / 2 - 6).to_string(), (node_middle + 20).to_string()];
-        self.display.xdotool(&["mousemove", "--window", &self.id, &position[0], &position[1]]);
+        let width = geometry.lines().find_map(|line| line.strip_prefix("WIDTH=")).unwrap();
+        let x = width.parse::<i32>().unwrap() - RESTART_FROM_THE_RIGHT;
+        self.display.xdotool(&["mousemove", "--window", &self.id, &x.to_string(), RESTART_FROM_THE_TOP]);
         std::thread::sleep(Duration::from_millis(500));
         self.display.xdotool(&["click", "1"]);
         std::thread::sleep(Duration::from_millis(500));
@@ -225,7 +222,7 @@ fn a_lost_display_leaves_no_service_behind() {
 fn keys_restart_the_selected_service() {
     OpenWindow::open(CONFIG).ends_cleanly_after(|window| {
         let first = window.project.wait_for_ids("web-ids", 1);
-        for keys in ["Down", "Down", "ctrl+r"] {
+        for keys in ["Down", "ctrl+r"] {
             window.press(keys);
         }
         window.project.wait_for_ids("web-ids", 2);
@@ -239,9 +236,7 @@ fn a_restart_with_dependents_leaves_no_process_behind() {
     OpenWindow::open(CONFIG).ends_cleanly_after(|window| {
         let mut first = window.project.wait_for_ids("db-ids", 2);
         first.extend(window.project.wait_for_ids("web-ids", 1));
-        for keys in ["Down", "ctrl+d"] {
-            window.press(keys);
-        }
+        window.press("ctrl+d");
         window.project.wait_for_ids("db-ids", 4);
         window.project.wait_for_ids("web-ids", 2);
         assert_all_gone(&first);
@@ -250,13 +245,13 @@ fn a_restart_with_dependents_leaves_no_process_behind() {
 }
 
 #[test]
-fn a_node_shows_its_buttons_under_the_mouse() {
+fn a_click_restarts_the_selected_service() {
     OpenWindow::open(ONE_SERVICE).ends_cleanly_after(|window| {
         let first = window.project.wait_for_ids("db-ids", 1);
         window.project.wait_for_ids("web-ids", 1);
         // The program may still be drawing its first frame, so the click is repeated.
         wait_until("the restart", || {
-            window.click_restart_of_the_only_node();
+            window.click_restart_in_the_details();
             std::fs::read_to_string(window.project.path().join("db-ids")).unwrap().lines().count() > 1
         });
         assert_all_gone(&first);

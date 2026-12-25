@@ -46,7 +46,7 @@ fn register_signals() -> Result<Signals, String> {
 #[cfg(feature = "gui")]
 fn run_in_window(mut session: Session, signals: Signals) -> Result<(), String> {
     session.measure_usage();
-    let failures = crate::gui::run(crate::gui::FirstView::Map(Box::new(session)), signals)?;
+    let failures = crate::gui::run(crate::gui::FirstView::Services(Box::new(session)), signals)?;
     finish(Ok(()), &failures)
 }
 

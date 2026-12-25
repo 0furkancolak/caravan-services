@@ -6,8 +6,7 @@ use std::thread;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions, px,
-    size,
+    App, AppContext, Bounds, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions, point, px, size,
 };
 use gpui_component::Root;
 
@@ -16,22 +15,15 @@ use crate::config::Config;
 use crate::session::Session;
 use crate::signals::Signals;
 use crate::supervisor::TICK_INTERVAL;
-use window::{CloseWindow, MainWindow, Quit};
+use keys::MenuEntry;
+use window::{ChooseFile, CloseWindow, MainWindow, Quit};
 
-/// Cmd on macOS, Ctrl elsewhere.
-macro_rules! shortcut {
-    ($key:literal) => {
-        if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
-    };
-}
-
+mod chart;
 mod chooser;
 mod icons;
+mod keys;
 mod log_filter;
-mod map;
 mod model;
-mod sparkline;
-mod tabs;
 mod theme;
 mod window;
 
@@ -46,7 +38,7 @@ const MISSING_DISPLAY: &str = "there is no display to open a window on";
 
 /// What the window shows when it opens.
 pub enum FirstView {
-    Map(Box<Session>),
+    Services(Box<Session>),
     /// Asks for the config file. Nothing runs until the user has confirmed it.
     Chooser(RunOptions),
 }
@@ -79,7 +71,7 @@ impl Drop for StopOnDrop {
 /// Returns the failures of the services once the window is closed.
 pub fn run(first_view: FirstView, signals: Signals) -> Result<Vec<String>, String> {
     let (session, chooser_options) = match first_view {
-        FirstView::Map(session) => (*session, None),
+        FirstView::Services(session) => (*session, None),
         FirstView::Chooser(options) => (Session::new(Config::empty()), Some(options)),
     };
     let session = SharedSession(Arc::new(Mutex::new(session)));
@@ -110,12 +102,8 @@ pub fn run(first_view: FirstView, signals: Signals) -> Result<Vec<String>, Strin
 
 fn prepare(cx: &mut App, session: &SharedSession) {
     gpui_component::init(cx);
-    window::bind_keys(cx);
-    cx.bind_keys([
-        KeyBinding::new(shortcut!("q"), Quit, None),
-        KeyBinding::new(shortcut!("w"), CloseWindow, None),
-    ]);
-    cx.set_menus(vec![Menu::new(APP_NAME).items([MenuItem::action("Quit", Quit)])]);
+    cx.bind_keys(keys::bindings());
+    set_menus(cx);
 
     let quit_session = session.clone();
     cx.on_action(move |_: &Quit, _| quit_session.request_stop());
@@ -129,6 +117,27 @@ fn prepare(cx: &mut App, session: &SharedSession) {
     .detach();
 }
 
+/// The menu bar of macOS. The window has the same commands in its own menu.
+fn set_menus(cx: &mut App) {
+    let item = |entry: MenuEntry| MenuItem::Action {
+        name: entry.label.into(),
+        action: entry.binding.action().boxed_clone(),
+        os_action: None,
+        checked: false,
+        disabled: false,
+    };
+    let file = [
+        MenuItem::action("Choose a settings file", ChooseFile),
+        MenuItem::action("Close window", CloseWindow),
+    ];
+    cx.set_menus(vec![
+        Menu::new(APP_NAME).items([MenuItem::action("Quit caravan-services", Quit)]),
+        Menu::new("File").items(file),
+        Menu::new("Service").items(keys::service_menu().into_iter().map(item)),
+        Menu::new("View").items(keys::view_menu().into_iter().map(item)),
+    ]);
+}
+
 fn open_window(
     cx: &mut App,
     session: SharedSession,
@@ -140,7 +149,12 @@ fn open_window(
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
-        titlebar: Some(TitlebarOptions { title: Some(APP_NAME.into()), ..Default::default() }),
+        titlebar: Some(TitlebarOptions {
+            title: Some(APP_NAME.into()),
+            // On macOS the toolbar reaches up to the window buttons.
+            appears_transparent: cfg!(target_os = "macos"),
+            traffic_light_position: Some(point(px(13.), px(13.))),
+        }),
         app_id: Some(APP_NAME.to_string()),
         ..Default::default()
     };
@@ -151,7 +165,10 @@ fn open_window(
     });
     cx.spawn(async move |cx| {
         let started = match opening.await {
-            Ok(_) => start_worker(session, signals).map_err(|error| error.to_string()),
+            Ok(_) => {
+                cx.update(|cx| cx.activate(true));
+                start_worker(session, signals).map_err(|error| error.to_string())
+            }
             Err(error) => Err(format!("the window could not be opened: {error}")),
         };
         if let Err(text) = started {
