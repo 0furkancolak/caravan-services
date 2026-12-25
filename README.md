@@ -22,25 +22,28 @@ caravan-services --choose   # önce dosyayı sorar
 
 `--choose`, macOS'ta uygulamaya çift tıklamakla aynıdır. Dosyayı seçince veya yolunu yazıp `Enter`'a basınca servisler ve başlatma sırası gösterilir. Hiçbir komut, "Start" düğmesiyle ya da `Ctrl-Enter` (macOS'ta `Cmd-Enter`) ile onaylamadan çalışmaz.
 
-Tema sistemden alınır, sağ üstteki düğmeyle açık veya koyu seçilebilir. Bu seçim saklanmaz.
+Pencerede servisler başlatma sırasıyla listelenir. Her satırda durum, sağlık, port, CPU, bellek, çalışma süresi ve ihtiyaç duyduğu servisler yazar. Hatalı servisin satırında bunların yerine hatanın nedeni görünür. Seçili servisin ayrıntıları sağda, logu altta durur. Dar pencerede ayrıntılar düğmeyle açılır ve listenin yerine geçer. Log alanında seçili servisin logu, bütün servislerin logu ve olaylar arasında geçebilirsiniz.
+
+Renkler sisteme uyar, sağ üstteki menüden açık veya koyu seçilebilir. Bu seçim saklanmaz. Komutlar bu menüde ve macOS'un menü çubuğunda da bulunur.
 
 | Tuş (macOS'ta `Ctrl` yerine `Cmd`) | İşlev |
 | --- | --- |
-| `↑` `↓` | Haritadaki önceki veya sonraki servisi seçer |
-| `←` `→` | Okların yönünde bağımlılığa veya bağımlıya geçer |
-| `Enter` | Seçili servisin sekmesini kalıcı yapar, yoksa sonraki seçim onun yerini alır |
+| `↑` `↓` | Listedeki önceki veya sonraki servisi seçer |
+| `←` `→` | Seçili servisin ihtiyaç duyduğu veya ona ihtiyaç duyan servise geçer |
+| `Enter` `Ctrl-I` | Ayrıntıları gösterir veya gizler |
+| `Ctrl-S` | Seçili servisi durdurur, duruyorsa başlatır |
 | `Ctrl-R` | Seçili servisi yeniden başlatır |
 | `Ctrl-D` | Bağımlılarıyla birlikte yeniden başlatır |
-| `Ctrl-S` | Seçili servisi durdurur, duruyorsa başlatır |
-| `Ctrl-O` | Servisin sayfasını tarayıcıda açar |
+| `Ctrl-O` | Servisin sayfasını tarayıcıda açar, dosya sorulurken dosya seçtirir |
+| `Ctrl-Shift-S` `Ctrl-Shift-X` | Bütün servisleri başlatır veya durdurur |
 | `Ctrl-Shift-R` | Yapılandırma dosyasını yeniden okur |
 | `Ctrl-F` | Log filtresine geçer |
 | `Ctrl-E` | Bir önceki hata satırına gider |
 | `Ctrl-C` | İşaretli satırları, yoksa gösterilenlerin hepsini kopyalar |
-| `Ctrl-J` | Çekmeceyi açar veya kapatır |
-| `Alt-↑` `Alt-↓` | Çekmeceyi büyütür veya küçültür |
-| `Ctrl-Tab` (macOS'ta da `Ctrl`) | Sonraki sekmeye geçer |
-| `Ctrl-Shift-W` | Sekmeyi kapatır |
+| `Ctrl-J` | Logu gösterir veya gizler |
+| `Alt-↑` `Alt-↓` | Log alanını büyütür veya küçültür |
+| `Ctrl-Tab` (macOS'ta da `Ctrl`) | Sonraki loga geçer |
+| `Ctrl-T` | Açık ve koyu renkler arasında geçer |
 | `Esc` | Filtreyi ve işareti temizler |
 | `Ctrl-Q` `Ctrl-W` | Servisleri kapatıp çıkar, ikinci basış beklemeden öldürür |
 
@@ -101,7 +104,7 @@ depends_on = ["migrate"]
 - **Dolu port:** Port başka bir programdaysa adı ve süreç numarası yazılır: `port 5432 is already in use by postgres (process 812)`.
 - **Kaynak kullanımı:** CPU ve bellek iki saniyede bir, servisin bütün süreç grubu için toplanır. %100, bir çekirdeğin tamamıdır.
 - **Yeniden okuma:** Değişmeyen servisler çalışmaya devam eder, değişenler yeniden başlar, silinenler kapanır, yeniler başlar. Dosya hatalıysa neden gösterilir ve eski ayar kullanılmaya devam eder.
-- **Pencere:** Servisleri ayrı bir iş parçacığı yürütür, çizim onları bekletmez. Pencere, bütün servisler kapanana kadar açık kalır. Kapatma düğmesi, tuşlar, sinyaller, pencerenin zorla kapatılması ve ekran sunucusunun ölmesi testlerde denenir.
+- **Pencere:** Servisleri ayrı bir iş parçacığı yürütür, çizim onları bekletmez. Pencere, bütün servisler kapanana kadar açık kalır. Kapatma düğmesi, tuşlar, sinyaller, pencerenin zorla kapatılması ve ekran sunucusunun ölmesi Linux'taki testlerde, sinyaller ve çıkış kodu macOS'taki testlerde de denenir.
 - **Bulunamayan program:** Komuttaki bir program bulunamazsa (çıkış kodu 127) bu açıkça yazılır. Finder'dan açılan uygulama terminaldeki `PATH` değerini bilmez, `npm` gibi programlar bu yüzden bulunamayabilir. `environment` içinde `PATH` verebilir veya programı terminalden başlatabilirsiniz.
 - **Hata:** Ekranda bir servis hata verirse diğerleri çalışmaya devam eder, servisi `r` ile yeniden başlatabilirsiniz. Düz çıktıda ilk hata bütün servisleri kapatır.
 - **Çıkış kodu:** Başarıda ve kullanıcı isteğiyle kapanışta 0 (`| head` gibi çıktıyı okuyan program kapanınca da), yapılandırma veya servis hatasında 1, yanlış argümanda 2. Ekrandan çıkarken hatalı durumda servis varsa kod yine 1 olur.
@@ -110,9 +113,10 @@ depends_on = ["migrate"]
 ## Sınırlar
 
 - Yapılandırma dosyası izlenmez, değişiklik `R` ile, penceredeki düğmeyle veya düz çıktıda `SIGUSR1` ile okunur. `env_file` değişikliği de böyle okunur ama ayrıca uyarısı yoktur. Dosya değiştiyse `r` eski ayarla çalıştırır ve bunu servisin logunda söyler.
-- macOS'ta çalıştırma **denenmedi**. Geliştirme ve testler Linux'ta yapıldı. macOS (Apple Silicon) hedefi için yalnızca derleyici ve clippy denetimi yapıldı. Pencere için bu denetimde Linux'ta üretilemeyen gölgelendirici dosyasının yerine boş dosya kondu, yani pencere bir Mac'te ne derlendi ne açıldı. Mac'e özgü olan CPU ve bellek ölçümü (`ps`), port sahibini bulma (`lsof`), tarayıcı açma (`open`), `caravan-services.app` paketi, simgesi ve dosya seçme penceresi de denenmedi. Çift tıklamayla açılış Linux'ta aynı klasör yapısı ve kısa `PATH` ile denendi. `ps` ve `lsof` çıktısını okuyan kısımların Linux'ta birim testi var.
-- macOS'ta pencereden çıkarken GPUI programı kendisi bitirdiği için hatalı servis varken çıkış kodu 1 yerine 0 olabilir.
-- Pencere Linux'ta sanal bir X11 ekranında (Xvfb) yazılımla çizilerek denendi. Wayland ve gerçek ekran kartı denenmedi.
+- **macOS'ta denenenler** (macOS 27.3, Apple M4): Testlerin tamamı, `init`, `check`, `--only`, düz çıktı ve terminal ekranı. `Ctrl-C`, `SIGTERM`, kapanan terminal, çöken servis ve kapanan pencereden sonra alt süreçlerin de kalmadığı `ps` ile denetlendi. Dolu portun sahibi (`lsof`), CPU ve bellek ölçümü (`ps`) ve OrbStack ile iki konteyner denendi. Pencerede açık ve koyu renkler, Retina ekran, küçük boyut, dosya seçme penceresi, menü çubuğu ve `Cmd` kısayolları denendi.
+- **macOS'ta denenmeyenler:** `caravan-services.app` paketinin kurulumu ve Finder'dan açılışı, gerçek bir tarayıcının açılması, Intel işlemcili Mac ve daha eski macOS sürümleri. Çift tıklamayla açılış Linux'ta aynı klasör yapısı ve kısa `PATH` ile denendi.
+- `docker run` ile başlatılan konteynerin ana süreci `SIGTERM` sinyalini dikkate almıyorsa süre dolunca yalnızca `docker` komutu öldürülür, konteyner çalışmaya devam eder. `docker run --rm --init` kullanabilir ve yavaş kapanan konteynerler için `stop_timeout_secs` değerini artırabilirsiniz.
+- Pencerenin önceki görünümü Linux'ta sanal bir X11 ekranında (Xvfb) yazılımla çizilerek denendi. Bugünkü görünüm orada henüz denenmedi, Wayland ve gerçek ekran kartı da denenmedi.
 - Windows desteklenmez.
 - Program `SIGKILL` ile öldürülürse kapanış kodu çalışamaz ve servisler geride kalır.
 - `setsid` gibi yollarla süreç grubundan ayrılan süreçler izlenmez ve kapatılmaz. Servisler ön planda çalışmalıdır, kendini arka plana atan bir komut bitmiş sayılır.
@@ -122,9 +126,9 @@ depends_on = ["migrate"]
 - Servislerin standart girdisi kapalıdır, klavye bekleyen komutlar çalışmaz.
 - Logların renkleri kaldırılır ve satır sonu gelmeden gösterilmez. Çıktısı terminal olmayınca tamponlayan programların logları gecikebilir.
 - Servisin kendi yazdığı gizli değerler gizlenmez. Program ortam değişkenlerini ve komutları ekrana yazmaz, yapılandırma hataları da ortam değerlerini içermez, yalnızca satırı ve alanı gösterir.
-- Bellek, süreçlerin toplamıdır, paylaşılan bellek birden çok sayılır. Başka kullanıcının sürecindeki dolu portun sahibi gösterilemez.
+- Bellek, süreçlerin toplamıdır, paylaşılan bellek birden çok sayılır. macOS'ta sıkıştırılmış bellek sayılmaz, bellek darken değer olduğundan küçük görünebilir. Başka kullanıcının sürecindeki dolu portun sahibi gösterilemez.
 - `watch` en fazla 10.000 dosya izler, aşılırsa bunu yazar ve izlemeyi bırakır. Servis izlenen dizine kendisi yazarsa durmadan yeniden başlar.
-- `--choose` son seçilen dosyayı hatırlamaz. Linux'ta "Browse" düğmesi xdg-desktop-portal ister, yoksa yol elle yazılır. Dosya seçme penceresinin kendisi denenmedi.
+- `--choose` son seçilen dosyayı hatırlamaz. Linux'ta "Choose a file" düğmesi xdg-desktop-portal ister, yoksa yol elle yazılır. Linux'ta dosya seçme penceresinin kendisi denenmedi.
 - Tarayıcıda açma Linux'ta `xdg-open` ister. Testlerde ve denemede gerçek tarayıcı açılmadı.
 - Log filtresi, hataya atlama ve kopyalama yalnızca pencerededir. Hata satırı, içinde `error`, `failed`, `panic` gibi bir sözcük geçen satırdır.
 - Olay geçmişi son 2000 olayı tutar ve program kapanınca silinir.

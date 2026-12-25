@@ -6,7 +6,7 @@
 
 Runs the services of a project together. It reads them from a TOML file, starts them in the order of their dependencies, shows their logs in one terminal screen or in a window, and stops every process group that it started on the way out.
 
-![The window: a map of the services above their logs](docs/ekran.png)
+![The window: a list of the services, the log of the selected one and its details](docs/ekran.png)
 
 ## Install
 
@@ -53,8 +53,9 @@ depends_on = ["migrate"]
 
 ## Limits
 
-- Running it on macOS has **not been tried** yet. Only the compiler and clippy have checked that code. Windows is not supported.
-- The window was tried on a virtual X11 display, not on Wayland or a real graphics card.
+- Tried on macOS 27.3, Apple M4: all tests, the terminal screen, plain lines, the window, and two containers with OrbStack. No process stayed after Ctrl-C, `SIGTERM`, a closed terminal, a crashed service or a closed window. **Not tried** there: installing `caravan-services.app`, opening a real browser, Intel Macs and older versions of macOS. Windows is not supported.
+- On Linux the earlier look of the window was tried on a virtual X11 display, today's look has not been tried there yet. Wayland and a real graphics card have not been tried either.
+- If the main process of a container ignores `SIGTERM`, only the `docker` command is killed after the timeout and the container goes on. `docker run --rm --init` avoids that.
 - A process that leaves its process group, for example with `setsid`, is not stopped. If the program itself is killed with `SIGKILL`, the services stay.
 - Ready checks reach local addresses only, without HTTPS.
 - Commands and environment values are never shown, but what a service prints itself is.
