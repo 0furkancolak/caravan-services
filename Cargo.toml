@@ -6,7 +6,9 @@ license = "MIT"
 repository = "https://github.com/0furkancolak/caravan-services"
 readme = "README.md"
 publish = false
-description = "Runs the services of a project together in one terminal"
+description = "Runs the services of a project together, in the order of their dependencies"
+keywords = ["process-manager", "services", "development", "tui", "toml"]
+categories = ["command-line-utilities", "development-tools"]
 
 [features]
 # The window. Off by default, because GPUI is a large dependency.

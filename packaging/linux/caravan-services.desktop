@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=caravan-services
+Comment=Run the services of a project together
+Comment[tr]=Bir projenin servislerini birlikte çalıştırır
+Exec=caravan-services --choose
+Icon=caravan-services
+Terminal=false
+Categories=Development;
+StartupWMClass=caravan-services
