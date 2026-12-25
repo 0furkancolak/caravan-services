@@ -1,7 +1,7 @@
 use std::net::TcpListener;
 
 use super::*;
-use crate::test_support::closed_port;
+use crate::test_support::{closed_port, wait_until_closed};
 
 #[test]
 fn follows_the_listener() {
@@ -9,7 +9,7 @@ fn follows_the_listener() {
     let port = listener.local_addr().unwrap().port();
     assert!(accepts_connections(port));
     drop(listener);
-    assert!(!accepts_connections(port));
+    wait_until_closed(port);
 }
 
 fn endpoint(url: &str) -> HttpEndpoint {
