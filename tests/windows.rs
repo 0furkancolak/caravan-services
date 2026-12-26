@@ -147,6 +147,34 @@ fn ctrl_break_asks_the_services_and_leaves_no_process_behind() {
     project.assert_family_is_gone();
 }
 
+#[test]
+fn services_say_goodbye_with_dependents_first() {
+    let command = |name| {
+        format!(
+            "powershell -NoProfile -Command \"try {{ [Console]::WriteLine('up'); \
+             while ($true) {{ Start-Sleep 1 }} }} finally {{ [Console]::WriteLine('{name} ends') }}\""
+        )
+    };
+    let project = Project::new(&format!(
+        "[services.db]\ncommand = \"\"\"{}\"\"\"\nstop_timeout_secs = 60\n\
+         [services.api]\ncommand = \"\"\"{}\"\"\"\nstop_timeout_secs = 60\ndepends_on = [\"db\"]\n",
+        command("db").replace('"', "\\\""),
+        command("api").replace('"', "\\\""),
+    ));
+    let mut program = project.program();
+    let child = program.args(["--log-dir", "logs"]).creation_flags(CREATE_NEW_PROCESS_GROUP).spawn().unwrap();
+    wait_until("both services", || {
+        ["db", "api"].iter().all(|name| project.read(&format!("logs/{name}.log")).contains("up"))
+    });
+    press_ctrl_break(&child);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let lines = text(&output.stdout);
+    let order = ["api | api ends", "api | -- stopped", "db  | db ends", "db  | -- stopped"];
+    let positions = order.map(|line| position(&lines, line));
+    assert!(positions.is_sorted(), "{lines}");
+}
+
 /// Windows closes the job objects of a killed program, which ends everything in them.
 #[test]
 fn no_process_outlives_a_killed_program() {

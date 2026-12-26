@@ -3,14 +3,13 @@ use std::sync::mpsc::{Receiver, sync_channel};
 
 use super::*;
 use crate::config::{ReadyWhen, RestartPolicy};
-use crate::test_support::with_stop_signal;
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn spec(command: &str) -> ServiceSpec {
     ServiceSpec {
         name: "test".to_string(),
-        command: with_stop_signal(command),
+        command: command.to_string(),
         directory: std::env::temp_dir(),
         environment: BTreeMap::from([("GREETING".to_string(), "hello".to_string())]),
         depends_on: Vec::new(),

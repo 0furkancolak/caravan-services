@@ -36,7 +36,8 @@ pub fn shell(text: &str) -> io::Result<Command> {
     Ok(command)
 }
 
-/// The unit tests describe their services for the shell that Git for Windows brings along.
+/// The unit tests describe their services for the shell that Git for Windows brings along. Without a
+/// terminal it does not notice Ctrl+C, so these services end at their stop timeout.
 /// `tests/windows.rs` runs the real program with `cmd`.
 #[cfg(test)]
 pub fn shell(text: &str) -> io::Result<Command> {

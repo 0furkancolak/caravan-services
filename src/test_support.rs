@@ -26,8 +26,3 @@ pub fn wait_until_closed(port: u16) {
         thread::sleep(Duration::from_millis(1));
     }
 }
-
-/// The shell of Git for Windows sees the request to stop as Ctrl+C.
-pub fn with_stop_signal(command: &str) -> String {
-    if cfg!(windows) { command.replace("TERM", "INT") } else { command.to_string() }
-}

@@ -3,14 +3,14 @@ use std::net::{Ipv4Addr, TcpListener};
 
 use super::*;
 use crate::readiness::ReadyCheck;
-use crate::test_support::{EXIT, closed_port, with_stop_signal};
+use crate::test_support::{EXIT, closed_port};
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn spec(name: &str, command: &str, depends_on: &[&str]) -> ServiceSpec {
     ServiceSpec {
         name: name.to_string(),
-        command: with_stop_signal(command),
+        command: command.to_string(),
         directory: std::env::temp_dir(),
         environment: BTreeMap::new(),
         depends_on: depends_on.iter().map(|name| name.to_string()).collect(),
@@ -134,6 +134,8 @@ fn a_failed_service_can_be_restarted() {
     tick_until(&mut supervisor, Supervisor::has_failed_service);
 }
 
+/// `tests/windows.rs` does it with programs that notice Ctrl+C.
+#[cfg(unix)]
 #[test]
 fn shutdown_stops_dependents_first() {
     let command =
