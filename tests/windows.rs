@@ -136,10 +136,10 @@ fn runs_services_in_order_with_their_settings() {
     position(&lines, "zdb | db\n");
 }
 
-/// The default stop timeout is longer than this test accepts, so Ctrl+C must have reached the services.
+/// `start /b` makes the child ignore Ctrl+C, so only the job object ends it.
 #[test]
-fn ctrl_break_asks_the_services_and_leaves_no_process_behind() {
-    let project = Project::new(&family("stop_timeout_secs = 60"));
+fn ctrl_break_leaves_no_process_behind() {
+    let project = Project::new(&family("stop_timeout_secs = 1"));
     let mut child = project.start();
     project.wait_for_family();
     press_ctrl_break(&child);
@@ -147,6 +147,7 @@ fn ctrl_break_asks_the_services_and_leaves_no_process_behind() {
     project.assert_family_is_gone();
 }
 
+/// The stop timeout is longer than the test waits, so Ctrl+C must have reached the services.
 #[test]
 fn services_say_goodbye_with_dependents_first() {
     let command = |name| {
@@ -162,13 +163,14 @@ fn services_say_goodbye_with_dependents_first() {
         command("api").replace('"', "\\\""),
     ));
     let mut program = project.program();
-    let child = program.args(["--log-dir", "logs"]).creation_flags(CREATE_NEW_PROCESS_GROUP).spawn().unwrap();
+    let mut child =
+        program.args(["--log-dir", "logs"]).creation_flags(CREATE_NEW_PROCESS_GROUP).spawn().unwrap();
     wait_until("both services", || {
         ["db", "api"].iter().all(|name| project.read(&format!("logs/{name}.log")).contains("up"))
     });
     press_ctrl_break(&child);
+    assert!(wait_for_exit(&mut child).success());
     let output = child.wait_with_output().unwrap();
-    assert!(output.status.success());
     let lines = text(&output.stdout);
     let order = ["api | api ends", "api | -- stopped", "db  | db ends", "db  | -- stopped"];
     let positions = order.map(|line| position(&lines, line));
