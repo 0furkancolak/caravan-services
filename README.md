@@ -23,6 +23,8 @@ scoop bucket add 0furkancolak https://github.com/0furkancolak/scoop-bucket
 scoop install caravan-services
 ```
 
+Kurulum dosyaları [son sürümün sayfasında](https://github.com/0furkancolak/caravan-services/releases/latest): Mac için `.dmg`, Windows için `-setup.exe`, Debian ve Ubuntu için `.deb`. Windows dosyası imzasız olduğu için ilk açılışta uyarı çıkar.
+
 Güncel kararlı Rust (1.101 ile denendi) kurulu bir makinede, bu dizinde:
 
 ```sh
@@ -152,4 +154,4 @@ depends_on = ["migrate"]
 
 ## Lisans
 
-Program [MIT](LICENSE) lisanslıdır. İçindeki kitaplıkların ve [Lucide](https://lucide.dev) simgelerinin lisansları [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) dosyasındadır. Güvenlik sorunları için [SECURITY.md](SECURITY.md), değişiklikler için [CHANGELOG.md](CHANGELOG.md) dosyasına bakabilirsiniz.
+Program [Apache-2.0](LICENSE) lisanslıdır. İçindeki kitaplıkların ve [Lucide](https://lucide.dev) simgelerinin lisansları [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) dosyasındadır. Güvenlik sorunları için [SECURITY.md](SECURITY.md), değişiklikler için [CHANGELOG.md](CHANGELOG.md) dosyasına bakabilirsiniz.

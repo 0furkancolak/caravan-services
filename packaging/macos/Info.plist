@@ -5,7 +5,7 @@
     <key>CFBundleIdentifier</key>
     <string>io.github.0furkancolak.caravan-services</string>
     <key>CFBundleName</key>
-    <string>caravan-services</string>
+    <string>Caravan Services</string>
     <key>CFBundleExecutable</key>
     <string>caravan-services</string>
     <key>CFBundleIconFile</key>

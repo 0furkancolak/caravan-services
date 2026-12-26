@@ -25,6 +25,8 @@ scoop bucket add 0furkancolak https://github.com/0furkancolak/scoop-bucket
 scoop install caravan-services
 ```
 
+Installers are on [the page of the latest release](https://github.com/0furkancolak/caravan-services/releases/latest): `.dmg` for Mac, `-setup.exe` for Windows, `.deb` for Debian and Ubuntu. The Windows file is not signed, so Windows warns when it is opened.
+
 From source, with a current stable Rust:
 
 ```sh
@@ -79,4 +81,4 @@ depends_on = ["migrate"]
 
 ## License
 
-[MIT](LICENSE). The licenses of the libraries and icons in the program are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). Security problems: [SECURITY.md](SECURITY.md).
+[Apache-2.0](LICENSE). The licenses of the libraries and icons in the program are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). Security problems: [SECURITY.md](SECURITY.md).

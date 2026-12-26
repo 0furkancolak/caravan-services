@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=caravan-services
+Name=Caravan Services
 Comment=Run the services of a project together
 Comment[tr]=Bir projenin servislerini birlikte çalıştırır
 Exec=caravan-services --choose
