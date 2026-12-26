@@ -45,8 +45,10 @@ impl Signals {
 /// as this returns, so it waits until the services have stopped and the program has ended itself.
 unsafe extern "system" fn request_stop(event: u32) -> BOOL {
     STOP_REQUESTED.store(true, Ordering::Relaxed);
-    while !matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
-        thread::park();
+    if !matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+        loop {
+            thread::park();
+        }
     }
     HANDLED
 }
