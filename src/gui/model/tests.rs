@@ -6,6 +6,7 @@ use super::*;
 use crate::config;
 use crate::log_buffer::MAX_LINES;
 use crate::supervisor::LogSource;
+use crate::test_support::EXIT;
 
 const CONFIG_NAME: &str = "services.toml";
 const TWO_SERVICES: &str = r#"
@@ -214,7 +215,7 @@ fn a_failure_is_named_where_it_spreads() {
         .collect();
     assert_eq!(causes, [None, Some("db".to_string()), Some("db".to_string()), None]);
     let explanation = |name| setup.model.row(setup.id(name)).unwrap().explanation.clone();
-    assert_eq!(explanation("db").as_deref(), Some("exit status: 3"));
+    assert_eq!(explanation("db"), Some(format!("{EXIT}: 3")));
     assert_eq!(explanation("web").as_deref(), Some("held back by db, which has a problem"));
     setup.session.shut_down_and_wait();
 }

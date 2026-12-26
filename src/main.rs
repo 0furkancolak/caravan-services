@@ -3,6 +3,8 @@ mod browser;
 mod check;
 mod cli;
 mod config;
+#[cfg(windows)]
+mod console;
 #[cfg(feature = "gui")]
 mod gui;
 mod launch;
@@ -31,7 +33,12 @@ use cli::{Command, Origin};
 const EXIT_USAGE: u8 = 2;
 
 fn main() -> ExitCode {
-    let origin = if launch::is_in_app_bundle() { Origin::AppBundle } else { Origin::CommandLine };
+    #[cfg(windows)]
+    if let Some(processes) = console::processes_to_stop(std::env::args().skip(1)) {
+        return console::press_ctrl_c(&processes);
+    }
+
+    let origin = if launch::is_double_click() { Origin::DoubleClick } else { Origin::CommandLine };
     match cli::parse(std::env::args_os().skip(1), origin) {
         Ok(Command::Help) => {
             println!("{}", cli::USAGE);

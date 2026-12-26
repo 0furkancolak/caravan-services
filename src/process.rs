@@ -1,25 +1,32 @@
 //! One service process and everything it starts, handled as a process group.
 
-use std::io::{self, Read};
-use std::os::fd::AsFd;
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::io;
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use nix::errno::Errno;
-use nix::sys::signal::{Signal, killpg};
-use nix::unistd::Pid;
-
 use crate::config::ServiceSpec;
-use crate::output::{OutputLine, forward_lines};
+use crate::output::{OutputLine, ServiceStream, forward_lines};
 use crate::supervisor::ServiceId;
 
+#[cfg(windows)]
+mod job;
 #[cfg(test)]
 mod tests;
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(unix)]
+use unix::{ProcessGroup, shell};
+#[cfg(windows)]
+use windows::shell;
+#[cfg(windows)]
+pub use windows::{ProcessGroup, find_job};
 
 /// How long a killed group may take to disappear before it is reported as a survivor.
 /// Orphans count until init collects them, which can take seconds inside a container.
@@ -28,7 +35,7 @@ const DROP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 pub struct ServiceProcess {
     child: Child,
-    group: Pid,
+    group: ProcessGroup,
     stop_timeout: Duration,
     exit_status: Option<ExitStatus>,
     stop: StopPhase,
@@ -49,7 +56,7 @@ pub enum Progress {
     Alive,
     /// The whole group is gone and its output has been read.
     Finished(ExitStatus),
-    /// Some process of the group is still there after SIGKILL.
+    /// Some process of the group is still there after it was killed.
     Survived,
 }
 
@@ -59,17 +66,14 @@ impl ServiceProcess {
         service: ServiceId,
         output: &SyncSender<OutputLine>,
     ) -> io::Result<Self> {
-        let child = Command::new("/bin/sh")
-            .arg("-c")
-            .arg(&spec.command)
+        let mut command = shell(&spec.command)?;
+        command
             .current_dir(&spec.directory)
             .envs(&spec.environment)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()?;
-        let group = Pid::from_raw(child.id().cast_signed());
+            .stderr(Stdio::piped());
+        let (child, group) = ProcessGroup::spawn(&mut command)?;
         let mut process = Self {
             child,
             group,
@@ -95,14 +99,16 @@ impl ServiceProcess {
     /// Asks the whole group to end; `advance` kills it when the stop timeout is over.
     pub fn request_stop(&mut self, now: Instant) {
         if matches!(self.stop, StopPhase::NotRequested) {
-            self.signal_group(Signal::SIGTERM);
+            if !self.group_is_gone() {
+                self.group.ask_to_stop();
+            }
             self.stop = StopPhase::Terminating { kill_at: now + self.stop_timeout };
         }
     }
 
     pub fn kill(&mut self, now: Instant) {
         if !matches!(self.stop, StopPhase::Killed { .. }) {
-            self.signal_group(Signal::SIGKILL);
+            self.kill_group();
             self.stop = StopPhase::Killed { give_up_at: now + KILL_TIMEOUT };
         }
     }
@@ -137,7 +143,7 @@ impl ServiceProcess {
 
     fn spawn_reader(
         &self,
-        stream: impl Read + AsFd + Send + 'static,
+        stream: impl ServiceStream + Send + 'static,
         service: ServiceId,
         output: &SyncSender<OutputLine>,
     ) -> io::Result<JoinHandle<()>> {
@@ -153,23 +159,18 @@ impl ServiceProcess {
             // An error leaves the status unknown; the stop timeouts still end the wait.
             self.exit_status = self.child.try_wait().ok().flatten();
         }
-        if self.exit_status.is_some() && !self.group_is_gone() && self.group_is_empty() {
+        if self.exit_status.is_some() && !self.group_is_gone() && self.group.is_empty() {
             self.group_gone.store(true, Ordering::Release);
         }
-    }
-
-    fn group_is_empty(&self) -> bool {
-        killpg(self.group, None) == Err(Errno::ESRCH)
     }
 
     fn group_is_gone(&self) -> bool {
         self.group_gone.load(Ordering::Acquire)
     }
 
-    fn signal_group(&self, signal: Signal) {
+    fn kill_group(&self) {
         if !self.group_is_gone() {
-            // Failure means the group is already gone or not ours; `advance` finds out which.
-            let _ = killpg(self.group, signal);
+            self.group.kill();
         }
     }
 }
@@ -179,7 +180,7 @@ impl Drop for ServiceProcess {
     fn drop(&mut self) {
         let give_up_at = Instant::now() + KILL_TIMEOUT;
         self.observe_exit();
-        self.signal_group(Signal::SIGKILL);
+        self.kill_group();
         while !self.group_is_gone() && Instant::now() < give_up_at {
             thread::sleep(DROP_POLL_INTERVAL);
             self.observe_exit();

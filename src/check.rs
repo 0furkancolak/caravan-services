@@ -10,7 +10,11 @@ use crate::config::{self, ReadyWhen, RestartPolicy, Selection, ServiceSpec};
 #[cfg(test)]
 mod tests;
 
+#[cfg(unix)]
 const SAMPLE: &str = include_str!("../example/caravan-services.toml");
+/// The commands are written for `cmd`.
+#[cfg(windows)]
+const SAMPLE: &str = include_str!("../example/caravan-services-windows.toml");
 
 /// Lists the services in start order. Commands and environment values are left out,
 /// because they may hold secrets.

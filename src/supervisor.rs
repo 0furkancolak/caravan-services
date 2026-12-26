@@ -32,7 +32,9 @@ pub const TICK_INTERVAL: Duration = Duration::from_millis(50);
 pub const OUTPUT_QUEUE_LINES: usize = 1024;
 
 /// What a shell answers when it does not find a program.
-const SHELL_COMMAND_NOT_FOUND: i32 = 127;
+const SHELL_COMMAND_NOT_FOUND: i32 = if cfg!(all(windows, not(test))) { 9009 } else { 127 };
+const SURVIVED: &str =
+    if cfg!(windows) { "some processes could not be ended" } else { "some processes survived SIGKILL" };
 const NOT_FOUND: &str = "a program in the command was not found";
 const NOT_FOUND_IN_BUNDLE: &str = "a program in the command was not found: an app opened from Finder does not \
      know the PATH of your terminal, so set PATH in environment or start caravan-services from a terminal";
@@ -281,7 +283,7 @@ impl Supervisor {
             match progress {
                 Progress::Finished(status) => self.finish_service(index, status, now),
                 _ => {
-                    let reason = "some processes survived SIGKILL".to_string();
+                    let reason = SURVIVED.to_string();
                     self.enter_state(index, ServiceState::Failed(reason));
                 }
             }

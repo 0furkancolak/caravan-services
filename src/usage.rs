@@ -10,12 +10,16 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 mod linux;
 /// The tests read its answers on Linux too.
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(any(all(test, unix), target_os = "macos"))]
 mod ps;
+#[cfg(windows)]
+mod windows;
 #[cfg(target_os = "linux")]
 use linux as platform;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use ps as platform;
+#[cfg(windows)]
+use windows as platform;
 
 #[cfg(test)]
 mod tests;

@@ -74,12 +74,12 @@ pub enum Screen {
 pub enum Origin {
     CommandLine,
     /// A double click gives no arguments and no useful directory.
-    AppBundle,
+    DoubleClick,
 }
 
 pub fn parse(args: impl Iterator<Item = OsString>, origin: Origin) -> Result<Command, String> {
     let mut args = args.peekable();
-    if origin == Origin::AppBundle && args.peek().is_none() {
+    if origin == Origin::DoubleClick && args.peek().is_none() {
         return Ok(Command::Run(RunOptions { screen: Screen::Chooser, ..RunOptions::default() }));
     }
     let subcommand = args.next_if(|arg| arg == CHECK || arg == INIT);

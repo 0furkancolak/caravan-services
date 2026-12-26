@@ -182,6 +182,8 @@ fn open_window(
     cx.spawn(async move |cx| {
         let started = match opening.await {
             Ok(_) => {
+                #[cfg(windows)]
+                crate::console::leave_if_ours_alone();
                 cx.update(|cx| cx.activate(true));
                 start_worker(session, signals).map_err(|error| error.to_string())
             }

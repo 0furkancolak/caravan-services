@@ -1,28 +1,38 @@
 //! Turns the raw output of a service into bounded, printable lines.
 
-use std::io::{self, Read};
-use std::os::fd::AsFd;
+use std::io::{ErrorKind, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
-
-use nix::errno::Errno;
-use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+use std::time::Duration;
 
 use crate::supervisor::ServiceId;
 
 #[cfg(test)]
 mod tests;
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(unix)]
+use unix::{Handle, wait_for_input};
+#[cfg(windows)]
+use windows::{Handle, wait_for_input};
 
 /// Longer lines are split, so one line cannot grow without limit.
 const MAX_LINE_BYTES: usize = 4096;
 const MAX_CHAR_BYTES: usize = 4;
 const CHUNK_BYTES: usize = 8192;
-const POLL_INTERVAL_MS: u8 = 100;
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// The largest pipe an ordinary user gets on Linux, so nothing written in time is lost.
 const MAX_LATE_BYTES: usize = 1024 * 1024;
 const TAB: &str = "    ";
 const ESCAPE: char = '\x1b';
 const BELL: char = '\x07';
+
+/// The end of a pipe that a service writes to.
+pub trait ServiceStream: Read + Handle {}
+impl<Stream: Read + Handle> ServiceStream for Stream {}
 
 pub struct OutputLine {
     pub service: ServiceId,
@@ -33,7 +43,7 @@ pub struct OutputLine {
 /// written before that has been read. The last case matters when a process that left the
 /// group keeps the stream open. A full channel blocks the service instead of using memory.
 pub fn forward_lines(
-    mut stream: impl Read + AsFd,
+    mut stream: impl ServiceStream,
     service: ServiceId,
     lines: &SyncSender<OutputLine>,
     writers_gone: &AtomicBool,
@@ -44,7 +54,7 @@ pub fn forward_lines(
     while late_bytes < MAX_LATE_BYTES {
         // Loaded before reading: an empty pipe is final only if the writers were gone already.
         let is_late = writers_gone.load(Ordering::Acquire);
-        let timeout = if is_late { PollTimeout::ZERO } else { POLL_INTERVAL_MS.into() };
+        let timeout = if is_late { Duration::ZERO } else { POLL_INTERVAL };
         let count = match read_input(&mut stream, &mut chunk, timeout) {
             Input::Bytes(count) => count,
             Input::NothingYet if !is_late => continue,
@@ -71,17 +81,23 @@ enum Input {
     End,
 }
 
-fn read_input(stream: &mut (impl Read + AsFd), chunk: &mut [u8], timeout: PollTimeout) -> Input {
+/// Whether a read would return at once.
+enum Readiness {
+    /// There is data, or the end of the stream.
+    Ready,
+    NothingYet,
+    Broken,
+}
+
+fn read_input(stream: &mut impl ServiceStream, chunk: &mut [u8], timeout: Duration) -> Input {
     loop {
-        let ready = poll(&mut [PollFd::new(stream.as_fd(), PollFlags::POLLIN)], timeout);
-        match ready {
-            Err(Errno::EINTR) => continue,
-            Err(_) => return Input::End,
-            Ok(0) => return Input::NothingYet,
-            Ok(_) => {}
+        match wait_for_input(stream, timeout) {
+            Readiness::Ready => {}
+            Readiness::NothingYet => return Input::NothingYet,
+            Readiness::Broken => return Input::End,
         }
         match stream.read(chunk) {
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
             Ok(0) | Err(_) => return Input::End,
             Ok(count) => return Input::Bytes(count),
         }

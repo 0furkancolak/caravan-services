@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 use crate::log_buffer::LogLine;
@@ -14,8 +13,6 @@ mod tests;
 
 /// A full file becomes `NAME.log.1`, so each service uses at most twice this much.
 const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
-/// The output of a service may hold secrets, so other users cannot read it.
-const FILE_MODE: u32 = 0o600;
 
 pub struct LogFiles {
     directory: PathBuf,
@@ -68,7 +65,7 @@ impl LogFiles {
     }
 
     fn open(&self, name: &str) -> io::Result<LogFile> {
-        let file = OpenOptions::new().create(true).append(true).mode(FILE_MODE).open(self.path(name))?;
+        let file = private(OpenOptions::new().create(true).append(true)).open(self.path(name))?;
         let bytes = file.metadata()?.len();
         Ok(LogFile { writer: BufWriter::new(file), bytes })
     }
@@ -77,4 +74,18 @@ impl LogFiles {
     fn path(&self, name: &str) -> PathBuf {
         self.directory.join(format!("{name}.log"))
     }
+}
+
+/// The output of a service may hold secrets, so other users cannot read it.
+#[cfg(unix)]
+fn private(options: &mut OpenOptions) -> &mut OpenOptions {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    options.mode(0o600)
+}
+
+/// On Windows a file inherits the access rules of its folder, and a profile is closed to other users.
+#[cfg(windows)]
+fn private(options: &mut OpenOptions) -> &mut OpenOptions {
+    options
 }

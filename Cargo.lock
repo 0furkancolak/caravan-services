@@ -754,7 +754,7 @@ dependencies = [
 
 [[package]]
 name = "caravan-services"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gpui",
  "gpui-component",
@@ -765,6 +765,7 @@ dependencies = [
  "signal-hook 0.4.6",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
+ "windows-sys 0.61.2",
  "x11rb",
 ]
 

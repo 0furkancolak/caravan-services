@@ -2,7 +2,7 @@
 //! Nothing runs until the user has seen the services and pressed the start button.
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 
 use gpui::{
     AppContext, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
@@ -45,7 +45,7 @@ restart = "on-failure"
 depends_on = ["db"]"#;
 const WARNING: &str =
     "The commands in this file run with your rights. Start only files that you know. Nothing runs yet.";
-const HOME: &str = "~/";
+const HOME: char = '~';
 
 /// The user has confirmed these services. Taken once by the window.
 pub struct Confirmed(RefCell<Option<Session>>);
@@ -336,7 +336,8 @@ fn read_config(path: &Path, selection: config::Selection) -> Result<Config, Stri
 }
 
 fn expand_home(text: &str, home: Option<PathBuf>) -> PathBuf {
-    match (text.strip_prefix(HOME), home) {
+    let below_home = text.strip_prefix(HOME).and_then(|rest| rest.strip_prefix(is_separator));
+    match (below_home, home) {
         (Some(rest), Some(home)) => home.join(rest),
         _ => PathBuf::from(text),
     }

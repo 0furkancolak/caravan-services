@@ -25,7 +25,14 @@ pub fn run(options: RunOptions) -> Result<(), String> {
     match options.screen {
         Screen::Window | Screen::Chooser => run_in_window(session, signals),
         Screen::Auto if has_terminal() => run_in_terminal(session, &signals),
-        Screen::Auto | Screen::Plain => run_plain(session, &signals),
+        Screen::Auto | Screen::Plain => {
+            // The other screens have a key for it.
+            #[cfg(windows)]
+            let signals = signals
+                .reload_after_change_of(options.config_path)
+                .map_err(|error| format!("cannot watch the config file: {error}"))?;
+            run_plain(session, &signals)
+        }
     }
 }
 

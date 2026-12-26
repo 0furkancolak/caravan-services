@@ -1,4 +1,5 @@
-//! Runs the real program inside a pseudo terminal.
+//! Runs the real program inside a pseudo terminal. `tests/windows.rs` does it on Windows.
+#![cfg(unix)]
 
 mod support;
 

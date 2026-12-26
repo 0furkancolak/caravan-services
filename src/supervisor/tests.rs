@@ -3,14 +3,14 @@ use std::net::{Ipv4Addr, TcpListener};
 
 use super::*;
 use crate::readiness::ReadyCheck;
-use crate::test_support::closed_port;
+use crate::test_support::{EXIT, closed_port, with_stop_signal};
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn spec(name: &str, command: &str, depends_on: &[&str]) -> ServiceSpec {
     ServiceSpec {
         name: name.to_string(),
-        command: command.to_string(),
+        command: with_stop_signal(command),
         directory: std::env::temp_dir(),
         environment: BTreeMap::new(),
         depends_on: depends_on.iter().map(|name| name.to_string()).collect(),
@@ -314,7 +314,7 @@ fn a_service_stopped_by_hand_is_not_restarted() {
 fn a_missing_program_is_named_as_the_reason() {
     let mut supervisor = Supervisor::new(vec![spec("a", "surely-not-installed --token s3cret", &[])]);
     tick_until(&mut supervisor, Supervisor::has_failed_service);
-    let expected = "a: exit status: 127, a program in the command was not found";
+    let expected = format!("a: {EXIT}: 127, a program in the command was not found");
     assert_eq!(supervisor.failures(), [expected]);
 }
 
@@ -323,7 +323,7 @@ fn a_shutdown_ends_the_wait_for_a_restart() {
     let mut supervisor = failing_service_with_retries();
     tick_until(&mut supervisor, |supervisor| retry_at(supervisor).is_some());
     supervisor.shut_down_and_wait();
-    assert_eq!(supervisor.failures(), ["a: exit status: 3"]);
+    assert_eq!(supervisor.failures(), [format!("a: {EXIT}: 3")]);
 }
 
 #[test]

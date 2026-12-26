@@ -8,6 +8,13 @@ cd "$(dirname "$0")/.."
 name=$(sed -n 's/^name = "\(.*\)"/\1/p' Cargo.toml | head -1)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 target=$(rustc -vV | sed -n 's/^host: //p')
+# One Mac package runs on Apple Silicon and Intel.
+mac_targets=(aarch64-apple-darwin x86_64-apple-darwin)
+exe=""
+case "$target" in
+    *-apple-darwin) target=universal-apple-darwin ;;
+    *-windows-*) exe=.exe ;;
+esac
 folder="$name-$version-$target"
 info_plist=packaging/macos/Info.plist
 features=()
@@ -43,14 +50,37 @@ make_app() {
 
 # Without this the program would hold the paths of the computer that built it.
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+if [ -n "$exe" ]; then
+    cargo_home=$(cygpath -w "$cargo_home")
+fi
+source_folder=$PWD
+home_folder=$HOME
+if [ -n "$exe" ]; then
+    # The compiler and the program write paths with "\", the shell with "/".
+    cargo_home=$(cygpath -w "$cargo_home")
+    source_folder=$(cygpath -w "$source_folder")
+    home_folder=$(cygpath -w "$home_folder")
+fi
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo"
-cargo build --release --locked ${features[@]+"${features[@]}"}
-binary="${CARGO_TARGET_DIR:-target}/release/$name"
+out="${CARGO_TARGET_DIR:-target}"
+if [ "$target" = universal-apple-darwin ]; then
+    programs=()
+    for mac_target in "${mac_targets[@]}"; do
+        cargo build --release --locked --target "$mac_target" ${features[@]+"${features[@]}"}
+        programs+=("$out/$mac_target/release/$name")
+    done
+    mkdir -p "$out/universal"
+    binary="$out/universal/$name"
+    lipo -create "${programs[@]}" -output "$binary"
+else
+    cargo build --release --locked ${features[@]+"${features[@]}"}
+    binary="$out/release/$name$exe"
+fi
 # A fixed name of the accessibility bus, which looks like a path in the home directory of root.
 bus_name=/org/a11y/atspi/accessible/root/
-for private_path in "$cargo_home/" "$PWD/" "$HOME/"; do
+for private_path in "$cargo_home" "$source_folder" "$home_folder"; do
     # No `grep -q`, which would end early and fail the pipe.
-    if LC_ALL=C sed "s#$bus_name##g" "$binary" | grep -aF "$private_path" > /dev/null; then
+    if LC_ALL=C sed "s#$bus_name##g" "$binary" | grep -aF -e "$private_path/" -e "$private_path\\" > /dev/null; then
         echo "the program holds the path $private_path" >&2
         exit 1
     fi
@@ -73,11 +103,15 @@ if [ "$(uname)" = Darwin ]; then
     archive="$folder.zip"
     rm -f "dist/$archive"
     ditto -c -k --keepParent "dist/$folder" "dist/$archive"
+elif [ -n "$exe" ]; then
+    archive="$folder.zip"
+    rm -f "dist/$archive"
+    (cd dist && 7z a -bso0 "$archive" "$folder")
 else
-    add_desktop_entry
     archive="$folder.tar.gz"
+    add_desktop_entry
     # Without the name of the user who builds it.
     tar --owner=0 --group=0 --numeric-owner -C dist -czf "dist/$archive" "$folder"
 fi
-"dist/$folder/$name" --version
+"dist/$folder/$name$exe" --version
 echo "dist/$archive"

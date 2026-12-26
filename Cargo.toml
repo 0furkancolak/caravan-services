@@ -1,6 +1,6 @@
 [package]
 name = "caravan-services"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/0furkancolak/caravan-services"
@@ -18,15 +18,31 @@ gui = ["dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:regex"]
 gpui = { version = "0.3.0", default-features = false, optional = true }
 gpui-component = { version = "1.1.0", optional = true }
 gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "x11", "wayland", "runtime_shaders"], optional = true }
-nix = { version = "0.32.0", features = ["poll", "signal"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 regex = { version = "1.13.2", optional = true }
-signal-hook = "0.4.6"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "std"] }
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.32.0", features = ["poll", "signal"] }
+signal-hook = "0.4.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
-nix = { version = "0.32.0", features = ["fs", "term"] }
 tempfile = "3.27.0"
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.32.0", features = ["fs", "term"] }
 
 # Only the tests of the window use it, to press the close button.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

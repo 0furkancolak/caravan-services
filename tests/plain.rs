@@ -1,4 +1,5 @@
-//! Runs the real program without a terminal.
+//! Runs the real program without a terminal. `tests/windows.rs` does it on Windows.
+#![cfg(unix)]
 
 mod support;
 

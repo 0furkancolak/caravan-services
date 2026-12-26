@@ -1,0 +1,25 @@
+# Try it with: caravan-services caravan-services.toml
+# cmd runs the commands. `ping` is only a way to wait.
+# "caravan-services check" shows the order of the start without starting anything.
+
+[services.db]
+command = "python -u -m http.server 15432 --bind 127.0.0.1"
+ready_port = 15432
+# Asks again every 10 seconds whether the port still answers.
+health_interval_secs = 10
+restart = "on-failure"
+groups = ["backend"]
+
+[services.api]
+command = 'for /l %i in (1,1,100000) do @(echo %MODE% request %i & ping -n 2 127.0.0.1 >nul)'
+environment = { MODE = "dev" }
+# env_file = ".env"
+# watch = ["src"]
+depends_on = ["db"]
+groups = ["backend"]
+
+[services.web]
+command = 'echo web is up & ping -n 3600 127.0.0.1 >nul'
+# The page that "open in the browser" shows.
+url = "http://127.0.0.1:15432/"
+depends_on = ["api"]

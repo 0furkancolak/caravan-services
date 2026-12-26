@@ -8,6 +8,21 @@ Projenin servislerini birlikte çalıştırır. Servisleri bir TOML dosyasından
 
 ## Kurulum
 
+**macOS**, [Homebrew](https://brew.sh) ile. Paket Apple Silicon ve Intel işlemcide çalışır:
+
+```sh
+brew install --cask 0furkancolak/tap/caravan-services
+```
+
+**Linux** için paket Releases sayfasındadır.
+
+**Windows**, [Scoop](https://scoop.sh) ile:
+
+```powershell
+scoop bucket add 0furkancolak https://github.com/0furkancolak/scoop-bucket
+scoop install caravan-services
+```
+
 Güncel kararlı Rust (1.101 ile denendi) kurulu bir makinede, bu dizinde:
 
 ```sh
@@ -20,7 +35,7 @@ caravan-services --gui      # bu dizindeki dosyayla açar
 caravan-services --choose   # önce dosyayı sorar
 ```
 
-`--choose`, macOS'ta uygulamaya çift tıklamakla aynıdır. Dosyayı seçince veya yolunu yazıp `Enter`'a basınca servisler ve başlatma sırası gösterilir. Hiçbir komut, "Start" düğmesiyle ya da `Ctrl-Enter` (macOS'ta `Cmd-Enter`) ile onaylamadan çalışmaz.
+`--choose`, macOS'ta uygulamaya, Windows'ta `caravan-services.exe` dosyasına çift tıklamakla aynıdır. Dosyayı seçince veya yolunu yazıp `Enter`'a basınca servisler ve başlatma sırası gösterilir. Hiçbir komut, "Start" düğmesiyle ya da `Ctrl-Enter` (macOS'ta `Cmd-Enter`) ile onaylamadan çalışmaz.
 
 Pencerede servisler başlatma sırasıyla listelenir. Her satırda durum, sağlık, port, CPU, bellek, çalışma süresi ve ihtiyaç duyduğu servisler yazar. Hatalı servisin satırında bunların yerine hatanın nedeni görünür. Seçili servisin ayrıntıları sağda, logu altta durur. Dar pencerede ayrıntılar düğmeyle açılır ve listenin yerine geçer. Log alanında seçili servisin logu, bütün servislerin logu ve olaylar arasında geçebilirsiniz.
 
@@ -75,7 +90,7 @@ depends_on = ["migrate"]
 
 | Alan | Anlamı | Varsayılan |
 | --- | --- | --- |
-| `command` | `/bin/sh -c` ile çalışan komut | zorunlu |
+| `command` | `/bin/sh -c`, Windows'ta `cmd /c` ile çalışan komut. Windows'ta tek satır olabilir | zorunlu |
 | `directory` | Çalışma dizini, TOML dosyasının dizinine göre | TOML dosyasının dizini |
 | `environment` | Mevcut ortama eklenen değişkenler, değerler tırnaklı metin | boş |
 | `env_file` | `AD=değer` satırlarından oluşan dosya, TOML dosyasının dizinine göre. Aynı ad `environment` içinde de varsa o geçerlidir | yok |
@@ -94,8 +109,8 @@ depends_on = ["migrate"]
 ## Nasıl çalışır
 
 - **Sıra:** Bağımlılıklar hazır olunca servis başlar. `ready_port`, `ready_http` ve `once` alanlarından yalnızca biri kullanılabilir, hiçbiri yoksa servis başladığı anda hazır sayılır. Döngü varsa hiçbir servis başlamaz ve döngü gösterilir: `dependency cycle: a -> b -> a`. Bekleyen servisin logunda neyi beklediği yazar: `waiting for db`.
-- **Süreçler:** Her servis kendi süreç grubunda çalışır. Kapanışta gruba `SIGTERM`, süre dolunca `SIGKILL` gönderilir. Bağımlı servisler, bağımlı oldukları servislerden önce kapanır. Ana süreç kendiliğinden biterse arkada bıraktığı alt süreçler de kapatılır.
-- **Çıkış:** Aynı kapanış `q`, `Ctrl-C`, `SIGTERM`, `SIGHUP`, `SIGQUIT` ile, terminal penceresi kapanınca ve hata durumunda yapılır.
+- **Süreçler:** Her servis kendi süreç grubunda çalışır. Kapanışta gruba `SIGTERM`, süre dolunca `SIGKILL` gönderilir. Windows'ta her servis kendi gizli konsoluyla bir iş nesnesinde (job object) çalışır: kapanışta o konsola `Ctrl+C` gönderilir, süre dolunca nesnedeki bütün süreçler sonlandırılır. Bağımlı servisler, bağımlı oldukları servislerden önce kapanır. Ana süreç kendiliğinden biterse arkada bıraktığı alt süreçler de kapatılır.
+- **Çıkış:** Aynı kapanış `q`, `Ctrl-C`, `SIGTERM`, `SIGHUP`, `SIGQUIT` ile, terminal penceresi kapanınca ve hata durumunda yapılır. Windows'ta `Ctrl-Break` de aynı işi görür.
 - **Yeniden deneme:** `restart = "on-failure"` ile bekleme 1, 2, 4, 8, 16 saniye diye artar ve 30 saniyede kalır. 10 denemeden sonra servis hatalı sayılır. 60 saniye ayakta kalan servis için sayaç sıfırlanır. Elle durdurulan servis kendiliğinden başlamaz.
 - **Sağlık:** Yinelenen denetim art arda 3 kez başarısız olursa servis `degraded` olur. `restart = "on-failure"` varsa yeniden başlatılır, yoksa yanıt verince kendiliğinden `running` durumuna döner.
 - **Dosya izleme:** İzlenen dosyaların adı, boyutu ve değişme zamanı yarım saniyede bir denetlenir. Değişiklik yarım saniye durulunca servis bir kez yeniden başlar. Gizli dosyalar ile `target`, `node_modules` ve `__pycache__` dizinleri atlanır.
@@ -108,17 +123,18 @@ depends_on = ["migrate"]
 - **Bulunamayan program:** Komuttaki bir program bulunamazsa (çıkış kodu 127) bu açıkça yazılır. Finder'dan açılan uygulama terminaldeki `PATH` değerini bilmez, `npm` gibi programlar bu yüzden bulunamayabilir. `environment` içinde `PATH` verebilir veya programı terminalden başlatabilirsiniz.
 - **Hata:** Ekranda bir servis hata verirse diğerleri çalışmaya devam eder, servisi `r` ile yeniden başlatabilirsiniz. Düz çıktıda ilk hata bütün servisleri kapatır.
 - **Çıkış kodu:** Başarıda ve kullanıcı isteğiyle kapanışta 0 (`| head` gibi çıktıyı okuyan program kapanınca da), yapılandırma veya servis hatasında 1, yanlış argümanda 2. Ekrandan çıkarken hatalı durumda servis varsa kod yine 1 olur.
-- **Loglar:** Servis başına son 2000 satır bellekte tutulur, 4096 bayttan uzun satırlar bölünür. Program yetişemezse servis yazarken bekler, bellek büyümez. `--log-dir` dosyaları 5 MiB olunca `api.log.1` adını alır, yani servis başına en çok 10 MiB yer tutar. Dosyaları yalnızca kullanıcının kendisi okuyabilir.
+- **Loglar:** Servis başına son 2000 satır bellekte tutulur, 4096 bayttan uzun satırlar bölünür. Program yetişemezse servis yazarken bekler, bellek büyümez. `--log-dir` dosyaları 5 MiB olunca `api.log.1` adını alır, yani servis başına en çok 10 MiB yer tutar. Dosyaları yalnızca kullanıcının kendisi okuyabilir. Windows'ta dosyalar bulundukları dizinin izinlerini alır, bu yüzden log dizinini kullanıcı profilinizin içinde tutabilirsiniz.
 
 ## Sınırlar
 
-- Yapılandırma dosyası izlenmez, değişiklik `R` ile, penceredeki düğmeyle veya düz çıktıda `SIGUSR1` ile okunur. `env_file` değişikliği de böyle okunur ama ayrıca uyarısı yoktur. Dosya değiştiyse `r` eski ayarla çalıştırır ve bunu servisin logunda söyler.
+- Yapılandırma dosyası izlenmez, değişiklik `R` ile, penceredeki düğmeyle veya düz çıktıda `SIGUSR1` ile okunur. Windows'ta bu sinyal olmadığından düz çıktı, dosya değişince onu kendiliğinden okur. `env_file` değişikliği de böyle okunur ama ayrıca uyarısı yoktur. Dosya değiştiyse `r` eski ayarla çalıştırır ve bunu servisin logunda söyler.
 - **macOS'ta denenenler** (macOS 27.3, Apple M4): Testlerin tamamı, `init`, `check`, `--only`, düz çıktı ve terminal ekranı. `Ctrl-C`, `SIGTERM`, kapanan terminal, çöken servis ve kapanan pencereden sonra alt süreçlerin de kalmadığı `ps` ile denetlendi. Dolu portun sahibi (`lsof`), CPU ve bellek ölçümü (`ps`) ve OrbStack ile iki konteyner denendi. Pencerede açık ve koyu renkler, Retina ekran, küçük boyut, dosya seçme penceresi, menü çubuğu ve `Cmd` kısayolları denendi.
-- **macOS'ta denenmeyenler:** `caravan-services.app` paketinin kurulumu ve Finder'dan açılışı, gerçek bir tarayıcının açılması, Intel işlemcili Mac ve daha eski macOS sürümleri. Çift tıklamayla açılış Linux'ta aynı klasör yapısı ve kısa `PATH` ile denendi.
+- **macOS'ta denenmeyenler:** `caravan-services.app` paketinin kurulumu ve Finder'dan açılışı, gerçek bir tarayıcının açılması, gerçek bir Intel Mac (Intel sürümü Rosetta ile denendi) ve daha eski macOS sürümleri. Çift tıklamayla açılış Linux'ta aynı klasör yapısı ve kısa `PATH` ile denendi.
 - `docker run` ile başlatılan konteynerin ana süreci `SIGTERM` sinyalini dikkate almıyorsa süre dolunca yalnızca `docker` komutu öldürülür, konteyner çalışmaya devam eder. `docker run --rm --init` kullanabilir ve yavaş kapanan konteynerler için `stop_timeout_secs` değerini artırabilirsiniz.
 - Pencerenin önceki görünümü Linux'ta sanal bir X11 ekranında (Xvfb) yazılımla çizilerek denendi. Bugünkü görünüm orada henüz denenmedi, Wayland ve gerçek ekran kartı da denenmedi.
-- Windows desteklenmez.
-- Program `SIGKILL` ile öldürülürse kapanış kodu çalışamaz ve servisler geride kalır.
+- **Windows:** Testler GitHub'ın Windows Server 2022 makinesinde çalışır, pencere orada yazılımla çizimle birkaç saniye açılıp ekran görüntüsüne bakıldı. Programı Windows'ta henüz kimse elle kullanmadı, Docker ile de denenmedi. Paket imzasızdır, tarayıcıyla indirildiğinde Windows ilk açılışta uyarır.
+- Windows'ta `Ctrl+C` isteğine uymayan servis süre dolunca, konsolu olmayan servis hemen sonlandırılır. Servisin çıktısı UTF-8 sayılır, eski kod sayfasıyla yazan programlarda Türkçe harfler bozuk görünebilir. `cmd`, komuttaki `%AD%` yerine değişkenin değerini koyar ve içindeki `&` gibi işaretleri komut sayar.
+- Program `SIGKILL` ile öldürülürse kapanış kodu çalışamaz ve servisler geride kalır. Windows'ta servisler de programla birlikte sonlanır.
 - `setsid` gibi yollarla süreç grubundan ayrılan süreçler izlenmez ve kapatılmaz. Servisler ön planda çalışmalıdır, kendini arka plana atan bir komut bitmiş sayılır.
 - Sahipsiz süreçleri toplamayan bir init ile çalışan konteynerlerde ölü alt süreçler yaşıyor görünür. Kapanış bu durumda uzar ve hata bildirilebilir.
 - Durdurma ve `r` ile yeniden başlatma yalnızca seçili servisi etkiler, ona bağımlı servisler çalışmaya devam eder.

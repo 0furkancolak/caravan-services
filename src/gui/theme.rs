@@ -102,7 +102,7 @@ pub fn apply(choice: ThemeChoice, window: &Window, cx: &mut App) {
 }
 
 fn interface_font(cx: &App) -> Option<&'static str> {
-    if cfg!(target_os = "macos") {
+    if !cfg!(target_os = "linux") {
         return None;
     }
     let installed = cx.text_system().all_font_names();

@@ -42,8 +42,8 @@ fn reads_the_window_option_but_not_together_with_plain() {
 fn asks_for_the_config_file_on_request_or_after_a_double_click() {
     let chooser = run_with(|options| options.screen = Screen::Chooser);
     assert_eq!(parse_words(&["--choose"]), chooser);
-    assert_eq!(parse(std::iter::empty(), Origin::AppBundle), chooser);
-    assert_eq!(parse(["a.toml".into()].into_iter(), Origin::AppBundle), parse_words(&["a.toml"]));
+    assert_eq!(parse(std::iter::empty(), Origin::DoubleClick), chooser);
+    assert_eq!(parse(["a.toml".into()].into_iter(), Origin::DoubleClick), parse_words(&["a.toml"]));
     assert!(parse_words(&["--choose", "a.toml"]).is_err());
     assert!(parse_words(&["--choose", "--plain"]).is_err());
     assert!(parse_words(&["check", "--choose"]).is_err());

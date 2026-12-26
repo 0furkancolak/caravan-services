@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -19,8 +18,12 @@ fn appends_to_one_private_file_per_service() {
     }
     assert_eq!(fs::read_to_string(logs.join("api.log")).unwrap(), "one\ntwo\n");
     assert_eq!(fs::read_to_string(logs.join("db.log")).unwrap(), "-- started\n-- started\n");
-    let mode = fs::metadata(logs.join("api.log")).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, FILE_MODE);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(logs.join("api.log")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
 }
 
 #[test]

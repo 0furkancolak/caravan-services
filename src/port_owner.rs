@@ -4,13 +4,17 @@ use std::fmt;
 
 #[cfg(target_os = "linux")]
 mod linux;
-/// The tests read its answers on Linux too.
-#[cfg(any(test, not(target_os = "linux")))]
+/// The tests read its answers on the other systems too.
+#[cfg(any(test, target_os = "macos"))]
 mod lsof;
+#[cfg(any(test, windows))]
+mod netstat;
 #[cfg(target_os = "linux")]
 use linux as platform;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use lsof as platform;
+#[cfg(windows)]
+use netstat as platform;
 
 #[cfg(test)]
 mod tests;
