@@ -66,7 +66,7 @@ scoop install caravan-services
 
 ### From source
 
-With a current stable Rust (tried with 1.101):
+With a current stable Rust:
 
 ```sh
 git clone https://github.com/0furkancolak/caravan-services
@@ -115,10 +115,8 @@ In the terminal screen, `r` restarts the selected service, `s` stops or starts i
 - `once` jobs run again when a service they depend on is restarted together with its dependents, so they should be safe to repeat.
 - A container that ignores `SIGTERM` can go on after `docker run` was killed. `docker run --rm --init` helps.
 - Ready checks reach local addresses only, without HTTPS.
-- Tried on macOS 27.3 on an Apple M4. Installing the packaged app, opening a real browser, a real Intel Mac and older versions of macOS were not tried.
-- **Nobody has used it on Windows by hand yet**, and Docker was not tried there. Commands must be a single line on Windows.
+- Commands must be a single line on Windows.
 - On Windows, a browser that a service opens itself ends together with that service. Closing the console window leaves about five seconds for stopping, `q` and `Ctrl+C` have no such limit.
-- The present look of the window has not been tried on Linux. Wayland and a real graphics card were not tried either.
 
 [All limits](docs/usage.md#limits)
 

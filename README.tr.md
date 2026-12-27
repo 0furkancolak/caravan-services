@@ -66,7 +66,7 @@ scoop install caravan-services
 
 ### Kaynaktan derleme
 
-Güncel kararlı Rust (1.101 ile denendi) gerekir:
+Güncel kararlı Rust gerekir:
 
 ```sh
 git clone https://github.com/0furkancolak/caravan-services
@@ -115,10 +115,8 @@ Terminal ekranında `r` seçili servisi yeniden başlatır, `s` durdurur veya ba
 - Bir servis bağımlılarıyla birlikte yeniden başlatılınca ona bağlı `once` işleri yeniden çalışır. Bu yüzden yinelenmeye uygun olmaları gerekir.
 - `SIGTERM` sinyalini dikkate almayan bir konteyner, `docker run` öldürüldükten sonra da çalışabilir. `docker run --rm --init` işe yarar.
 - Hazır olma denetimi yalnızca yerel adreslere yapılır, HTTPS desteklenmez.
-- macOS 27.3 üzerinde, Apple M4 ile denendi. Paketlenmiş uygulamanın kurulumu, gerçek bir tarayıcının açılması, gerçek bir Intel Mac ve eski macOS sürümleri denenmedi.
-- **Windows'ta henüz kimse elle kullanmadı**, orada Docker ile de denenmedi. Windows'ta komutlar tek satır olmalıdır.
+- Windows'ta komutlar tek satır olmalıdır.
 - Windows'ta bir servisin kendisinin açtığı tarayıcı, o servisle birlikte kapanır. Konsol penceresi kapatılırsa servislerin durması için yaklaşık beş saniye kalır, `q` ve `Ctrl+C` ile böyle bir sınır yoktur.
-- Pencerenin bugünkü görünümü Linux'ta denenmedi. Wayland ve gerçek ekran kartı da denenmedi.
 
 [Sınırların tamamı](docs/usage.tr.md#sınırlar)
 

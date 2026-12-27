@@ -8,7 +8,7 @@ This page has every option, the configuration file, how the program works and th
 
 The packages on the [Releases](https://github.com/0furkancolak/caravan-services/releases) page include the window. If you copy the content of the `share` folder of the Linux archive to `~/.local/share`, the program appears in the menu of your desktop.
 
-The window is optional, because GPUI is a large dependency. Building from source needs a current stable Rust (tried with 1.101). On Linux, building the window needs `libxkbcommon-x11-dev`, `libwayland-dev` and `libfontconfig-dev`, and running it needs a Vulkan driver, for example `mesa-vulkan-drivers`.
+The window is optional, because GPUI is a large dependency. Building from source needs a current stable Rust. On Linux, building the window needs `libxkbcommon-x11-dev`, `libwayland-dev` and `libfontconfig-dev`, and running it needs a Vulkan driver, for example `mesa-vulkan-drivers`.
 
 ## Commands and options
 
@@ -151,7 +151,7 @@ depends_on = ["migrate"]
 - **Busy port:** If another program holds the port, its name and process number are shown: `port 5432 is already in use by postgres (process 812)`.
 - **Resource use:** CPU and memory are added up every two seconds for the whole process group of a service. 100% is one full core.
 - **Reading the file again:** Unchanged services keep running, changed ones restart, removed ones stop and new ones start. If the file has an error, the reason is shown and the old settings stay in use.
-- **Window:** The services are run by a separate thread, so drawing never holds them up. The window stays open until every service has stopped. The close button, keys, signals, forced closing of the window and the death of the display server are tested on Linux, signals and the exit code on macOS too.
+- **Window:** The services are run by a separate thread, so drawing never holds them up. The window stays open until every service has stopped.
 - **Missing program:** If a program in the command is not found (exit code 127), this is stated plainly. An app opened from Finder does not know the `PATH` of your terminal, so programs such as `npm` may not be found. You can set `PATH` in `environment`, or start the program from the terminal.
 - **Failure:** On the screen, the other services go on when one fails, and `r` restarts it. In plain output the first failure stops all services.
 - **Exit code:** 0 after success and when you quit (also when a reader such as `| head` closes), 1 after an error in the configuration or a service, 2 for a wrong argument. The code is also 1 when you leave the screen while a service is in a failed state.
@@ -160,11 +160,8 @@ depends_on = ["migrate"]
 ## Limits
 
 - The configuration file is not watched. Changes are read with `R`, with the button in the window, or with `SIGUSR1` in plain output. Windows has no such signal, so plain output reads a changed file by itself there. A changed `env_file` is read in the same way, but without a notice. If the file has changed, `r` runs the service with the old settings and says so in its log.
-- **Tried on macOS** (macOS 27.3, Apple M4): all tests, `init`, `check`, `--only`, plain output and the terminal screen. `ps` confirmed that no child process stayed after `Ctrl-C`, `SIGTERM`, a closed terminal, a crashed service and a closed window. The owner of a busy port (`lsof`), CPU and memory (`ps`) and two containers with OrbStack were tried. In the window: light and dark colours, a Retina display, a small size, the file dialog, the menu bar and the `Cmd` shortcuts.
-- **Not tried on macOS:** installing `Caravan Services.app` and opening it from Finder, opening a real browser, a real Intel Mac (the Intel half of the package was only started with Rosetta) and older versions of macOS. Opening with a double click was tried on Linux with the same folder structure and a short `PATH`.
 - If the main process of a container started with `docker run` ignores `SIGTERM`, only the `docker` command is killed when the time is up, and the container goes on. `docker run --rm --init` helps, and so does a larger `stop_timeout_secs` for containers that stop slowly.
-- The earlier look of the window was tried on Linux on a virtual X11 display (Xvfb), drawn in software. Today's look has not been tried there yet, and neither have Wayland and a real graphics card.
-- **Windows:** The tests run on GitHub's Windows Server 2022 machine, where the window was also opened for a few seconds, drawn in software, and a picture of it checked. Nobody has used the program on Windows by hand yet, and it was not tried with Docker there. The package is not signed, so Windows warns at the first start of a copy that was downloaded with a browser.
+- The Windows package is not signed, so Windows warns at the first start of a copy that was downloaded with a browser.
 - On Windows, a service that ignores `Ctrl+C` is ended when the time is up (this includes scripts run by Git Bash), and a service without a console is ended at once. The output is taken as UTF-8, so programs that write in an old code page may show wrong letters. `cmd` replaces `%NAME%` in a command with the value of the variable, and treats characters such as `&` inside it as commands.
 - On Windows, everything a service starts ends with it. This includes a browser that a development server opens by itself, with all its tabs, so it is safer to switch that option off in the server. The browser that Caravan Services opens is not affected.
 - Closing the console window on Windows leaves about five seconds before the system ends the program. Services that have not stopped by then are ended without being asked. `q` and `Ctrl+C` stop them in order.
@@ -178,8 +175,8 @@ depends_on = ["migrate"]
 - Secrets that a service prints itself are not hidden. The program never shows environment variables or commands, and errors in the configuration name only the line and the field, not the values.
 - Memory is the sum of the processes, so shared memory is counted more than once. On macOS compressed memory is not counted, so the value can look too small when memory is short. The owner of a busy port cannot be shown when the process belongs to another user.
 - `watch` follows at most 10,000 files. Beyond that it says so and stops watching. A service that writes into its own watched directory restarts over and over.
-- `--choose` does not remember the last file. On Linux the "Choose a file" button needs xdg-desktop-portal, and without it the path is typed. The file dialog itself was not tried on Linux.
-- Opening the browser needs `xdg-open` on Linux. No real browser was opened in the tests or trials.
+- `--choose` does not remember the last file. On Linux the "Choose a file" button needs xdg-desktop-portal, and without it the path is typed.
+- Opening the browser needs `xdg-open` on Linux.
 - The log filter, the jump to an error and copying are only in the window. An error line is one that contains a word such as `error`, `failed` or `panic`.
 - The history keeps the last 2000 events and is gone when the program ends.
 - At most 64 services and a configuration file of 1 MiB are accepted.

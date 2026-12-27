@@ -8,7 +8,7 @@ Bu sayfa bütün seçenekleri, dosya biçimlerini, çalışma biçimini ve sın�
 
 [Releases](https://github.com/0furkancolak/caravan-services/releases) sayfasındaki paketler pencereyi de içerir. Linux arşivindeki `share` klasörünün içeriğini `~/.local/share` altına kopyalarsanız program uygulama menüsünde görünür.
 
-Pencere isteğe bağlıdır, çünkü GPUI büyük bir bağımlılıktır. Kaynaktan derlemek için güncel kararlı Rust (1.101 ile denendi) gerekir. Linux'ta pencereyi derlemek için `libxkbcommon-x11-dev`, `libwayland-dev` ve `libfontconfig-dev`, çalıştırmak için bir Vulkan sürücüsü (örneğin `mesa-vulkan-drivers`) gerekir.
+Pencere isteğe bağlıdır, çünkü GPUI büyük bir bağımlılıktır. Kaynaktan derlemek için güncel kararlı Rust gerekir. Linux'ta pencereyi derlemek için `libxkbcommon-x11-dev`, `libwayland-dev` ve `libfontconfig-dev`, çalıştırmak için bir Vulkan sürücüsü (örneğin `mesa-vulkan-drivers`) gerekir.
 
 ## Komutlar ve seçenekler
 
@@ -151,7 +151,7 @@ depends_on = ["migrate"]
 - **Dolu port:** Port başka bir programdaysa adı ve süreç numarası yazılır: `port 5432 is already in use by postgres (process 812)`.
 - **Kaynak kullanımı:** CPU ve bellek iki saniyede bir, servisin bütün süreç grubu için toplanır. %100, bir çekirdeğin tamamıdır.
 - **Yeniden okuma:** Değişmeyen servisler çalışmaya devam eder, değişenler yeniden başlar, silinenler kapanır, yeniler başlar. Dosya hatalıysa neden gösterilir ve eski ayar kullanılmaya devam eder.
-- **Pencere:** Servisleri ayrı bir iş parçacığı yürütür, çizim onları bekletmez. Pencere, bütün servisler kapanana kadar açık kalır. Kapatma düğmesi, tuşlar, sinyaller, pencerenin zorla kapatılması ve ekran sunucusunun ölmesi Linux'taki testlerde, sinyaller ve çıkış kodu macOS'taki testlerde de denenir.
+- **Pencere:** Servisleri ayrı bir iş parçacığı yürütür, çizim onları bekletmez. Pencere, bütün servisler kapanana kadar açık kalır.
 - **Bulunamayan program:** Komuttaki bir program bulunamazsa (çıkış kodu 127) bu açıkça yazılır. Finder'dan açılan uygulama terminaldeki `PATH` değerini bilmez, `npm` gibi programlar bu yüzden bulunamayabilir. `environment` içinde `PATH` verebilir veya programı terminalden başlatabilirsiniz.
 - **Hata:** Ekranda bir servis hata verirse diğerleri çalışmaya devam eder, servisi `r` ile yeniden başlatabilirsiniz. Düz çıktıda ilk hata bütün servisleri kapatır.
 - **Çıkış kodu:** Başarıda ve kullanıcı isteğiyle kapanışta 0 (`| head` gibi çıktıyı okuyan program kapanınca da), yapılandırma veya servis hatasında 1, yanlış argümanda 2. Ekrandan çıkarken hatalı durumda servis varsa kod yine 1 olur.
@@ -160,11 +160,8 @@ depends_on = ["migrate"]
 ## Sınırlar
 
 - Yapılandırma dosyası izlenmez, değişiklik `R` ile, penceredeki düğmeyle veya düz çıktıda `SIGUSR1` ile okunur. Windows'ta bu sinyal olmadığından düz çıktı, dosya değişince onu kendiliğinden okur. `env_file` değişikliği de böyle okunur ama ayrıca uyarısı yoktur. Dosya değiştiyse `r` eski ayarla çalıştırır ve bunu servisin logunda söyler.
-- **macOS'ta denenenler** (macOS 27.3, Apple M4): Testlerin tamamı, `init`, `check`, `--only`, düz çıktı ve terminal ekranı. `Ctrl-C`, `SIGTERM`, kapanan terminal, çöken servis ve kapanan pencereden sonra alt süreçlerin de kalmadığı `ps` ile denetlendi. Dolu portun sahibi (`lsof`), CPU ve bellek ölçümü (`ps`) ve OrbStack ile iki konteyner denendi. Pencerede açık ve koyu renkler, Retina ekran, küçük boyut, dosya seçme penceresi, menü çubuğu ve `Cmd` kısayolları denendi.
-- **macOS'ta denenmeyenler:** `Caravan Services.app` paketinin kurulumu ve Finder'dan açılışı, gerçek bir tarayıcının açılması, gerçek bir Intel Mac (paketin Intel bölümü yalnızca Rosetta ile açılıp sürümüne bakıldı) ve daha eski macOS sürümleri. Çift tıklamayla açılış Linux'ta aynı klasör yapısı ve kısa `PATH` ile denendi.
 - `docker run` ile başlatılan konteynerin ana süreci `SIGTERM` sinyalini dikkate almıyorsa süre dolunca yalnızca `docker` komutu öldürülür, konteyner çalışmaya devam eder. `docker run --rm --init` kullanabilir ve yavaş kapanan konteynerler için `stop_timeout_secs` değerini artırabilirsiniz.
-- Pencerenin önceki görünümü Linux'ta sanal bir X11 ekranında (Xvfb) yazılımla çizilerek denendi. Bugünkü görünüm orada henüz denenmedi, Wayland ve gerçek ekran kartı da denenmedi.
-- **Windows:** Testler GitHub'ın Windows Server 2022 makinesinde çalışır, pencere orada yazılımla çizimle birkaç saniye açılıp ekran görüntüsüne bakıldı. Programı Windows'ta henüz kimse elle kullanmadı, Docker ile de denenmedi. Paket imzasızdır, tarayıcıyla indirildiğinde Windows ilk açılışta uyarır.
+- Windows paketi imzasızdır, tarayıcıyla indirildiğinde Windows ilk açılışta uyarır.
 - Windows'ta `Ctrl+C` isteğine uymayan servis süre dolunca (Git Bash ile çalışan betikler ve `start /b` ile başlatılan programlar da böyledir), konsolu olmayan servis hemen sonlandırılır. Servisin çıktısı UTF-8 sayılır, eski kod sayfasıyla yazan programlarda Türkçe harfler bozuk görünebilir. `cmd`, komuttaki `%AD%` yerine değişkenin değerini koyar ve içindeki `&` gibi işaretleri komut sayar.
 - Windows'ta bir servisin başlattığı her şey onunla birlikte kapanır. Geliştirme sunucusunun kendiliğinden açtığı tarayıcı da bütün sekmeleriyle buna dahildir, bu yüzden sunucudaki otomatik açma seçeneğini kapatmak daha güvenlidir. Caravan Services'in kendi açtığı tarayıcı etkilenmez.
 - Windows'ta konsol penceresi kapatılırsa sistem programı yaklaşık beş saniye sonra sonlandırır. O ana kadar durmamış servisler uyarılmadan kapatılır. `q` ve `Ctrl+C` servisleri sırayla durdurur.
@@ -178,8 +175,8 @@ depends_on = ["migrate"]
 - Servisin kendi yazdığı gizli değerler gizlenmez. Program ortam değişkenlerini ve komutları ekrana yazmaz, yapılandırma hataları da ortam değerlerini içermez, yalnızca satırı ve alanı gösterir.
 - Bellek, süreçlerin toplamıdır, paylaşılan bellek birden çok sayılır. macOS'ta sıkıştırılmış bellek sayılmaz, bellek darken değer olduğundan küçük görünebilir. Başka kullanıcının sürecindeki dolu portun sahibi gösterilemez.
 - `watch` en fazla 10.000 dosya izler, aşılırsa bunu yazar ve izlemeyi bırakır. Servis izlenen dizine kendisi yazarsa durmadan yeniden başlar.
-- `--choose` son seçilen dosyayı hatırlamaz. Linux'ta "Choose a file" düğmesi xdg-desktop-portal ister, yoksa yol elle yazılır. Linux'ta dosya seçme penceresinin kendisi denenmedi.
-- Tarayıcıda açma Linux'ta `xdg-open` ister. Testlerde ve denemede gerçek tarayıcı açılmadı.
+- `--choose` son seçilen dosyayı hatırlamaz. Linux'ta "Choose a file" düğmesi xdg-desktop-portal ister, yoksa yol elle yazılır.
+- Tarayıcıda açma Linux'ta `xdg-open` ister.
 - Log filtresi, hataya atlama ve kopyalama yalnızca pencerededir. Hata satırı, içinde `error`, `failed`, `panic` gibi bir sözcük geçen satırdır.
 - Olay geçmişi son 2000 olayı tutar ve program kapanınca silinir.
 - En fazla 64 servis ve 1 MiB yapılandırma dosyası kabul edilir.

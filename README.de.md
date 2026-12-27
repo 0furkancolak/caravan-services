@@ -66,7 +66,7 @@ Auf [der Seite der neuesten Version](https://github.com/0furkancolak/caravan-ser
 
 ### Aus dem Quellcode
 
-Mit einem aktuellen stabilen Rust (getestet mit 1.101):
+Mit einem aktuellen stabilen Rust:
 
 ```sh
 git clone https://github.com/0furkancolak/caravan-services
@@ -115,10 +115,8 @@ Im Terminalbildschirm startet `r` den gewählten Dienst neu, `s` stoppt oder sta
 - `once`-Aufträge laufen erneut, wenn ein Dienst, von dem sie abhängen, samt seinen Abhängigen neu startet. Sie sollten also wiederholbar sein.
 - Ein Container, der `SIGTERM` ignoriert, kann weiterlaufen, nachdem `docker run` beendet wurde. `docker run --rm --init` hilft.
 - Die Prüfung der Bereitschaft erreicht nur lokale Adressen, ohne HTTPS.
-- Getestet unter macOS 27.3 auf einem Apple M4. Die Installation der gepackten App, das Öffnen eines echten Browsers, ein echter Intel-Mac und ältere macOS-Versionen wurden nicht getestet.
-- **Unter Windows hat es noch niemand von Hand benutzt**, auch Docker wurde dort nicht getestet. Befehle müssen unter Windows in einer Zeile stehen.
+- Befehle müssen unter Windows in einer Zeile stehen.
 - Unter Windows endet ein Browser, den ein Dienst selbst öffnet, zusammen mit diesem Dienst. Wird das Konsolenfenster geschlossen, bleiben etwa fünf Sekunden zum Stoppen, mit `q` und `Ctrl+C` gibt es diese Grenze nicht.
-- Das heutige Aussehen des Fensters wurde unter Linux noch nicht getestet, ebenso wenig Wayland und eine echte Grafikkarte.
 
 [Alle Grenzen](docs/usage.md#limits) (auf Englisch)
 
