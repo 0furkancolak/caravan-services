@@ -26,6 +26,7 @@ mod keys;
 mod log_filter;
 mod model;
 mod theme;
+mod update_bar;
 mod window;
 
 const APP_NAME: &str = "caravan-services";
@@ -137,7 +138,7 @@ fn exit_after_failure(session: &SharedSession, problem: &Problem) {
 fn set_menus(cx: &mut App) {
     let item = |entry: MenuEntry| MenuItem::Action {
         name: entry.label.into(),
-        action: entry.binding.action().boxed_clone(),
+        action: entry.action,
         os_action: None,
         checked: false,
         disabled: false,
@@ -147,7 +148,12 @@ fn set_menus(cx: &mut App) {
         MenuItem::action("Close window", CloseWindow),
     ];
     cx.set_menus(vec![
-        Menu::new(APP_NAME).items([MenuItem::action("Quit caravan-services", Quit)]),
+        Menu::new(APP_NAME).items(
+            keys::update_menu()
+                .into_iter()
+                .map(item)
+                .chain([MenuItem::action("Quit caravan-services", Quit)]),
+        ),
         Menu::new("File").items(file),
         Menu::new("Service").items(keys::service_menu().into_iter().map(item)),
         Menu::new("View").items(keys::view_menu().into_iter().map(item)),

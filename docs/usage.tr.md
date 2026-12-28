@@ -73,6 +73,8 @@ Pencerede servisler başlatma sırasıyla listelenir. Her satırda durum, sağl�
 
 Renkler sisteme uyar, sağ üstteki menüden açık veya koyu seçilebilir. Bu seçim saklanmaz. Komutlar bu menüde ve macOS'un menü çubuğunda da bulunur.
 
+Pencere açılışta ve sonra günde bir kez GitHub'dan en yeni sürümü sorar. Yeni sürüm varsa altta bir çubuk çıkar. **Download** indirir, **Install and restart** kurup uygulamayı yeniden açar, siz tıklamadan çalışan iş kesilmez. Kurmadan önce macOS'ta geliştirici imzası, Windows'ta sürümün sağlama toplamı denetlenir. Arşivden ya da Scoop ile kurulan kopyalarda ve Linux paketlerinde bunun yerine indirme sayfası açılır. Menüdeki **Turn automatic update checks on or off** günlük bakışı kapatıp açar, **Check for updates** hemen bakar. GitHub'a giden soruda sizinle ya da dosyalarınızla ilgili bilgi yoktur. Terminal güncelleme aramaz. Güncelleme kurulurken servisler önce durdurulur.
+
 | Tuş (macOS'ta `Ctrl` yerine `Cmd`) | İşlev |
 | --- | --- |
 | `↑` `↓` | Listedeki önceki veya sonraki servisi seçer |

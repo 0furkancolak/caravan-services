@@ -38,6 +38,7 @@ Caravan Services sırayı bir dosyadan okur, her servisin gerçekten hazır olma
 - **Yeni ayarları durmadan okur.** Değişmeyen servisler çalışmaya devam eder.
 - **Üç görünümü vardır.** Terminal ekranı, boru ve CI için düz satırlar, log filtresi olan bir pencere.
 - **İstenirse log saklar.** `--log-dir logs` her servis için bir dosya da yazar.
+- **Güncelleme.** Yeni sürüm çıkınca pencere haber verir, tıkladığınızda indirip kurar. Linux'ta indirme sayfasını açar. GitHub'a günde bir bakar, bunu menüden kapatabilirsiniz.
 
 ## Kurulum
 

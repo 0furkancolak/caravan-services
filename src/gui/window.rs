@@ -16,6 +16,7 @@ use super::SharedSession;
 use super::chooser::{Chooser, Confirmed};
 use super::model::Model;
 use super::theme::{self, BODY_SIZE, ThemeChoice};
+use super::update_bar::{self, UpdateBar};
 use crate::cli::RunOptions;
 use crate::session::Session;
 use crate::supervisor::ServiceId;
@@ -107,6 +108,7 @@ pub struct MainWindow {
     log_scroll: UniformListScrollHandle,
     /// Where the log was at the last refresh.
     log_offset: Pixels,
+    updates: Entity<UpdateBar>,
     _refresh: Task<()>,
     _subscriptions: [Subscription; 2],
 }
@@ -150,6 +152,7 @@ impl MainWindow {
         if chooser.is_none() {
             focus.focus(window, cx);
         }
+        let updates = cx.new(|cx| UpdateBar::new(update_look(cx), focus.clone(), cx));
 
         let closing_session = session.clone();
         window.on_window_should_close(cx, move |_, _| {
@@ -172,6 +175,7 @@ impl MainWindow {
             log_height: None,
             log_scroll: UniformListScrollHandle::new(),
             log_offset: Pixels::ZERO,
+            updates,
             _refresh: cx.spawn(async move |this, cx| {
                 while this.update(cx, |this, cx| this.refresh(cx)).is_ok() {
                     cx.background_executor().timer(REFRESH_INTERVAL).await;
@@ -375,9 +379,24 @@ impl MainWindow {
     }
 }
 
+/// The colours for the bar about updates.
+fn update_look(cx: &gpui::App) -> update_bar::Look {
+    let theme = cx.theme();
+    update_bar::Look {
+        background: theme.background,
+        border: theme.border,
+        text: theme.foreground,
+        accent: theme.primary,
+        accent_text: theme.primary_foreground,
+        hover: theme.muted,
+    }
+}
+
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = Layout::of(window);
+        let look = update_look(cx);
+        self.updates.update(cx, |bar, _| bar.set_look(look));
         let root = div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
@@ -392,12 +411,14 @@ impl Render for MainWindow {
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(|this, _: &CloseWindow, _, _| this.session.request_stop()));
         if let Some(chooser) = &self.chooser {
-            return root.child(chooser.clone());
+            let chooser = div().flex_1().min_h_0().child(chooser.clone());
+            return root.child(chooser).child(self.updates.clone());
         }
         handle_keys(root, cx)
             .child(self.render_toolbar(layout, window, cx))
             .children(self.render_messages(cx))
             .child(self.render_services(layout, window, cx))
+            .child(self.updates.clone())
             .child(self.render_status_bar(layout, cx.theme()))
     }
 }

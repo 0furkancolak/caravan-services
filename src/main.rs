@@ -22,6 +22,8 @@ mod supervisor;
 #[cfg(test)]
 mod test_support;
 mod tui;
+#[cfg(feature = "gui")]
+mod update;
 mod usage;
 mod watcher;
 

@@ -3,6 +3,7 @@
 use gpui::{Action, KeyBinding};
 
 use super::chooser;
+use super::update_bar::{CHECKS_LABEL, ChangeUpdateChecks, LOOK_LABEL, LookForUpdate};
 use super::window::{
     ChangeTheme, ChooseFile, CloseWindow, Copy, Find, GrowLog, JumpToError, KEY_CONTEXT, Leave, NextLog,
     OpenPage, Quit, ReloadConfig, RestartSelected, RestartWithDependents, SelectDependency, SelectDependent,
@@ -18,11 +19,22 @@ macro_rules! shortcut {
 
 pub struct MenuEntry {
     pub label: &'static str,
-    pub binding: KeyBinding,
+    pub action: Box<dyn Action>,
+    /// None for commands that are rarely needed.
+    binding: Option<KeyBinding>,
 }
 
 fn entry(label: &'static str, shortcut: &'static str, action: impl Action) -> MenuEntry {
-    MenuEntry { label, binding: KeyBinding::new(shortcut, action, Some(KEY_CONTEXT)) }
+    let boxed = action.boxed_clone();
+    MenuEntry { label, action: boxed, binding: Some(KeyBinding::new(shortcut, action, Some(KEY_CONTEXT))) }
+}
+
+fn without_shortcut(label: &'static str, action: impl Action) -> MenuEntry {
+    MenuEntry { label, action: Box::new(action), binding: None }
+}
+
+pub fn update_menu() -> Vec<MenuEntry> {
+    vec![without_shortcut(LOOK_LABEL, LookForUpdate), without_shortcut(CHECKS_LABEL, ChangeUpdateChecks)]
 }
 
 pub fn service_menu() -> Vec<MenuEntry> {
@@ -65,5 +77,5 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(shortcut!("q"), Quit, None),
         KeyBinding::new(shortcut!("w"), CloseWindow, None),
     ];
-    service_menu().into_iter().chain(view_menu()).map(|entry| entry.binding).chain(others).collect()
+    service_menu().into_iter().chain(view_menu()).filter_map(|entry| entry.binding).chain(others).collect()
 }

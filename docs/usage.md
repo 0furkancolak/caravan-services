@@ -73,6 +73,8 @@ The window lists the services in the order of the start. Each row has the state,
 
 The colours follow the system, and the menu at the top right can set light or dark. This choice is not saved. The commands are also in this menu and in the menu bar of macOS.
 
+The window asks GitHub for the newest version at the start and then once a day. A bar at the bottom shows a new version. **Download** fetches it, and **Install and restart** puts it in place, so running work is not interrupted before you say so. On macOS the signature of the developer is checked first, on Windows the checksum of the release. Copies from an archive or Scoop, and packages on Linux, get a button to the download page instead. **Turn automatic update checks on or off** in the menu changes the daily look, and **Check for updates** looks at once. The question to GitHub holds nothing about you or your files. The terminal never looks for updates. Installing an update stops the services first.
+
 | Key (`Cmd` instead of `Ctrl` on macOS) | What it does |
 | --- | --- |
 | `↑` `↓` | Selects the previous or next service of the list |

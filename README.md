@@ -38,6 +38,7 @@ Caravan Services reads the order from a file, waits until each service is really
 - **Reads new settings without a stop.** Unchanged services keep running.
 - **Three ways to look at it.** A terminal screen, plain lines for pipes and CI, and a window with a log filter.
 - **Keeps logs if you want.** `--log-dir logs` also writes a file for each service.
+- **Updates.** The window tells when a new version is out and installs it when you click. On Linux it opens the download page. The daily look at GitHub can be turned off in the menu.
 
 ## Install
 

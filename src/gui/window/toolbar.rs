@@ -4,7 +4,7 @@ use gpui::{
     ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
     Pixels, SharedString, Styled, Window, div, prelude::FluentBuilder, px,
 };
-use gpui_component::menu::DropdownMenu;
+use gpui_component::menu::{DropdownMenu, PopupMenu};
 use gpui_component::{ActiveTheme, Disableable, Theme};
 
 use super::parts::{BAR_HEIGHT, icon_button, labeled_button};
@@ -67,12 +67,10 @@ fn render_more_button() -> impl IntoElement {
         gpui::Anchor::TopRight,
         |menu, _, _| {
             let menu = menu.min_w(MENU_WIDTH);
-            let menu = keys::service_menu()
-                .into_iter()
-                .fold(menu, |menu, entry| menu.menu(entry.label, entry.binding.action().boxed_clone()));
-            keys::view_menu().into_iter().fold(menu.separator(), |menu, entry| {
-                menu.menu(entry.label, entry.binding.action().boxed_clone())
-            })
+            let add = |menu: PopupMenu, entry: keys::MenuEntry| menu.menu(entry.label, entry.action);
+            let menu = keys::service_menu().into_iter().fold(menu, add).separator();
+            let menu = keys::view_menu().into_iter().fold(menu, add).separator();
+            keys::update_menu().into_iter().fold(menu, add)
         },
     )
 }
